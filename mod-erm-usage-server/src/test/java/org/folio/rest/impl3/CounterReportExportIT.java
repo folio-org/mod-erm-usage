@@ -19,6 +19,8 @@ import io.restassured.specification.RequestSpecification;
 import io.vertx.core.json.Json;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,6 +36,7 @@ import org.folio.rest.jaxrs.model.Report;
 import org.folio.rest.util.ClockProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -50,6 +53,9 @@ class CounterReportExportIT {
   private static final String NON_EXISTENT_REPORT_ID = "13aa6f47-509b-4fe2-affb-c5a58cce69b4";
   private static final Report INVALID_REPORT =
       Json.decodeValue("{ \"abc\": \"123\" }", Report.class);
+  private static final String EXPECTED_DIR = "/export/expected/";
+  private static final String R4_RUN_DATE_PLACEHOLDER = "<run date>";
+  private static final String MERGED_REPORT_IS_NULL = "Merged report is null";
 
   @BeforeAll
   static void beforeAll() {
@@ -157,6 +163,86 @@ class CounterReportExportIT {
     return requestSpecification.get(PATH_EXPORT_REPORT_ID);
   }
 
+  /** Normalizes line endings and drops trailing newlines. */
+  private static String normalize(String csv) {
+    return csv.replace("\r\n", "\n").replace("\r", "\n").replaceAll("\n+$", "");
+  }
+
+  /**
+   * R4 CSV contains a {@code Date run} row followed by a row holding {@code LocalDate.now()}, which
+   * {@link ClockProvider} does not control. Replace that row with a fixed placeholder.
+   */
+  private static String maskR4RunDate(String csv) {
+    List<String> lines = new ArrayList<>(Arrays.asList(normalize(csv).split("\n", -1)));
+    for (int i = 0; i < lines.size() - 1; i++) {
+      if (lines.get(i).startsWith("Date run")) {
+        lines.set(i + 1, R4_RUN_DATE_PLACEHOLDER);
+      }
+    }
+    return String.join("\n", lines);
+  }
+
+  private static String prepareForComparison(String release, String csv) {
+    return "4".equals(release) ? maskR4RunDate(csv) : normalize(csv);
+  }
+
+  private static String readExpected(String fileName) {
+    String resource = EXPECTED_DIR + fileName;
+    try (InputStream in = CounterReportExportIT.class.getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new IllegalStateException("Expected output file not found: " + resource);
+      }
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static void assertMatchesExpected(String release, String fileName, String actualCsv) {
+    assertThat(prepareForComparison(release, actualCsv))
+        .isEqualTo(prepareForComparison(release, readExpected(fileName)));
+  }
+
+  /**
+   * Compares a multi-month export with its expected output file. The SQL query has no {@code ORDER
+   * BY}, so the header block (up to and including the column header row) must match exactly, while
+   * the item rows are compared as a sorted list.
+   */
+  private static void assertMatchesExpectedIgnoringItemOrder(
+      String release, String fileName, String actualCsv) {
+    List<String> actualLines = List.of(prepareForComparison(release, actualCsv).split("\n", -1));
+    List<String> expectedLines =
+        List.of(prepareForComparison(release, readExpected(fileName)).split("\n", -1));
+    int headerEnd = headerBlockEnd(expectedLines);
+    assertThat(actualLines).hasSameSizeAs(expectedLines);
+    assertThat(actualLines.subList(0, headerEnd)).isEqualTo(expectedLines.subList(0, headerEnd));
+    assertThat(sorted(actualLines.subList(headerEnd, actualLines.size())))
+        .isEqualTo(sorted(expectedLines.subList(headerEnd, expectedLines.size())));
+  }
+
+  private static List<String> sorted(List<String> lines) {
+    return lines.stream().sorted().toList();
+  }
+
+  private static int headerBlockEnd(List<String> lines) {
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).startsWith("Journal,") || lines.get(i).startsWith("Title,")) {
+        return i + 1;
+      }
+    }
+    throw new IllegalStateException("No column header row found");
+  }
+
+  private static String invalidReportDataBody(TestData testData) {
+    return switch (testData) {
+      case REPORT_4_JR1 -> NO_CSV_MAPPER_AVAILABLE;
+      case REPORT_5_TR ->
+          "Cannot invoke \"com.fasterxml.jackson.databind.JsonNode.get(String)\" because the return"
+              + " value of \"com.fasterxml.jackson.databind.JsonNode.get(String)\" is null";
+      case REPORT_51_TR -> "Could not find 'reportId'";
+    };
+  }
+
   @ParameterizedTest
   @EnumSource(TestData.class)
   void testThatExportByReportIdReturnsCsv(TestData testData) {
@@ -244,7 +330,10 @@ class CounterReportExportIT {
             reportId, testData.release, testData.reportName, providerId, INVALID_REPORT);
 
     postCounterReport(counterReport);
-    getExportByReportId(reportId, exportFormat).then().statusCode(500);
+    getExportByReportId(reportId, exportFormat)
+        .then()
+        .statusCode(500)
+        .body(equalTo(invalidReportDataBody(testData)));
   }
 
   @ParameterizedTest
@@ -329,7 +418,71 @@ class CounterReportExportIT {
     getExportByProviderId("1234", "TR", "5", "2022-01", "2022-12", exportFormat.format)
         .then()
         .statusCode(500)
-        .body(equalTo("Merged report is null"));
+        .body(equalTo(MERGED_REPORT_IS_NULL));
+  }
+
+  @ParameterizedTest
+  @EnumSource(TestData.class)
+  void testThatExportByReportIdMatchesExpectedFile(TestData testData) {
+    String csv =
+        getExportByReportId(testData.reportId, CSV)
+            .then()
+            .statusCode(200)
+            .contentType(CSV.contentType)
+            .extract()
+            .asString();
+    assertMatchesExpected(testData.release, testData.byReportIdExpectedFile(), csv);
+  }
+
+  @ParameterizedTest
+  @EnumSource(ProviderExpectedData.class)
+  void testThatExportByProviderIdMatchesExpectedFile(ProviderExpectedData data) {
+    TestData testData = data.testData;
+    String csv =
+        getExportByProviderId(
+                testData.providerId,
+                data.reportName,
+                testData.release,
+                testData.beginDate,
+                testData.endDate,
+                CSV.format)
+            .then()
+            .statusCode(200)
+            .contentType(CSV.contentType)
+            .extract()
+            .asString();
+    assertMatchesExpectedIgnoringItemOrder(testData.release, data.expectedFile, csv);
+  }
+
+  @ParameterizedTest
+  @EnumSource(ExportFormat.class)
+  void testExportByProviderIdWithLowerCaseR5ViewName(ExportFormat exportFormat) {
+    TestData testData = TestData.REPORT_5_TR;
+    getExportByProviderId(
+            testData.providerId,
+            "tr_j1",
+            testData.release,
+            testData.beginDate,
+            testData.endDate,
+            exportFormat.format)
+        .then()
+        .statusCode(500)
+        .body(equalTo(MERGED_REPORT_IS_NULL));
+  }
+
+  @Test
+  void testThatR4ExportsAreNotStamped() {
+    TestData testData = TestData.REPORT_4_JR1;
+    String byReportId =
+        getExportByReportId(testData.reportId, CSV).then().statusCode(200).extract().asString();
+    String byProviderId =
+        getExportByProviderId(testData, CSV).then().statusCode(200).extract().asString();
+    assertThat(List.of(byReportId, byProviderId))
+        .allSatisfy(
+            csv ->
+                assertThat(csv)
+                    .doesNotContain(CREATED_BY_SUFFIX)
+                    .doesNotContain("Created," + FIXED_CLOCK_STRING));
   }
 
   enum TestData {
@@ -403,6 +556,33 @@ class CounterReportExportIT {
       this.beginDate = beginDate;
       this.endDate = endDate;
       this.expectedByProviderIdCsvLine = expectedByProviderIdCsvLine;
+    }
+
+    String byReportIdExpectedFile() {
+      return "by-id-r" + release.replace(".", "") + "-" + reportName.toLowerCase() + ".csv";
+    }
+  }
+
+  enum ProviderExpectedData {
+    REPORT_4_JR1(TestData.REPORT_4_JR1, "JR1"),
+    REPORT_5_TR(TestData.REPORT_5_TR, "TR"),
+    REPORT_51_TR(TestData.REPORT_51_TR, "TR"),
+    REPORT_5_TR_J1(TestData.REPORT_5_TR, "TR_J1"),
+    REPORT_51_TR_J3(TestData.REPORT_51_TR, "TR_J3");
+
+    public final TestData testData;
+    public final String reportName;
+    public final String expectedFile;
+
+    ProviderExpectedData(TestData testData, String reportName) {
+      this.testData = testData;
+      this.reportName = reportName;
+      this.expectedFile =
+          "by-provider-r"
+              + testData.release.replace(".", "")
+              + "-"
+              + reportName.toLowerCase().replace("_", "-")
+              + ".csv";
     }
   }
 
