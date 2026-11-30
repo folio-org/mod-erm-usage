@@ -1,0 +1,326 @@
+package org.folio.rest.util;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponseByReportVersion;
+
+import com.google.common.io.Resources;
+import io.vertx.core.Context;
+import io.vertx.core.Future;
+import io.vertx.core.Handler;
+import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonObject;
+import io.vertx.ext.unit.TestContext;
+import io.vertx.ext.unit.junit.RunTestOnContext;
+import io.vertx.ext.unit.junit.VertxUnitRunner;
+import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.RowStream;
+import io.vertx.sqlclient.Tuple;
+import java.io.IOException;
+import java.util.Iterator;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.olf.erm.usage.counter50.Counter5Utils;
+
+@RunWith(VertxUnitRunner.class)
+public class ReportExportHelperMultipleMonthsTest {
+
+  private static final String SAMPLE_DATA = "sample-data/counter-reports/";
+  private static final JsonObject INVALID_REPORT = new JsonObject().put("abc", "123");
+
+  @Rule public RunTestOnContext rule = new RunTestOnContext();
+
+  @Test
+  public void testCounter4ReportsAreMerged(TestContext context) {
+    RowStreamStub rowStream =
+        rowStream(
+            "d5-d32-R4-JR1-2019-01.json",
+            "d5-d32-R4-JR1-2019-02.json",
+            "d5-d32-R4-JR1-2019-03.json");
+
+    exportCsv(rowStream, "JR1", "4")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv ->
+                    assertThat(csv)
+                        .contains(
+                            "International Journal of Internet of Things and Cyber-Assurance",
+                            "Progress in Industrial Ecology, an International Journal",
+                            "International Journal of Comparative Management")));
+  }
+
+  @Test
+  public void testCounter5ReportsAreMerged(TestContext context) {
+    exportCsv(counter5RowStream(), "TR", "5")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv ->
+                    assertMergedFirstQuarter2022(
+                        csv,
+                        "TR",
+                        "Journal 11,Publisher 111,,PPDelta,,ppdelta:11,,2042-5163,2042-5139,,"
+                            + "Journal,Article,2022,OA_Gold,Regular,Total_Item_Investigations,"
+                            + "15,6,5,4")));
+  }
+
+  @Test
+  public void testCounter5ReportsKeepHeaderOfFirstRow(TestContext context) {
+    JsonObject laterMonth = jsonb("63-d71-R5-TR-2022-02.json");
+    laterMonth
+        .getJsonObject("report")
+        .getJsonObject("Report_Header")
+        .put("Institution_Name", "Other Institution");
+    RowStreamStub rowStream =
+        new RowStreamStub(List.of(row("63-d71-R5-TR-2022-01.json"), new JsonbRow(laterMonth)));
+
+    exportCsv(rowStream, "TR", "5")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv -> assertThat(csv.lines()).contains("Institution_Name,Client Demo Site")));
+  }
+
+  @Test
+  public void testCounter5ReportsAreConvertedToStandardView(TestContext context) {
+    exportCsv(counter5RowStream(), "TR_J1", "5")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv -> {
+                  assertMergedFirstQuarter2022(
+                      csv,
+                      "TR_J1",
+                      "Journal 10,Publisher 111,,PPDelta,,ppdelta:10,2042-5813,2042-5872,,"
+                          + "Total_Item_Requests,25,6,9,10");
+                  assertThat(csv).doesNotContain("Book 1715");
+                }));
+  }
+
+  @Test
+  public void testCounter51ReportsAreMerged(TestContext context) {
+    exportCsv(counter51RowStream(), "TR", "5.1")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv ->
+                    assertMergedFirstQuarter2022(
+                        csv,
+                        "TR",
+                        "Title 3,Sample Publisher,ISNI:4321432143214321,Platform 1,"
+                            + "10.9999/xxxxt03,P1:T03,,,1234-4321,https://doi.org/10.9999/xxxxt03,"
+                            + "Journal,2022,Controlled,Regular,Limit_Exceeded,220,87,88,45")));
+  }
+
+  @Test
+  public void testCounter51ReportsAreConvertedToStandardView(TestContext context) {
+    exportCsv(counter51RowStream(), "TR_J3", "5.1")
+        .onComplete(
+            context.asyncAssertSuccess(
+                csv ->
+                    assertMergedFirstQuarter2022(
+                        csv,
+                        "TR_J3",
+                        "Title 3,Sample Publisher,ISNI:4321432143214321,Platform 1,"
+                            + "10.9999/xxxxt03,P1:T03,,1234-4321,https://doi.org/10.9999/xxxxt03,"
+                            + "Open,Total_Item_Investigations,6597,1565,2537,2495")));
+  }
+
+  @Test
+  public void testEmptyRowStreamFails(TestContext context) {
+    exportCsv(new RowStreamStub(List.of()), "TR", "5")
+        .onComplete(
+            context.asyncAssertFailure(t -> assertThat(t).hasMessage("Merged report is null")));
+  }
+
+  @Test
+  public void testConversionFailureClosesRowStream(TestContext context) {
+    RowStreamStub rowStream =
+        new RowStreamStub(
+            List.of(
+                row("63-d71-R5-TR-2022-01.json"),
+                new JsonbRow(new JsonObject().put("report", INVALID_REPORT)),
+                row("63-d71-R5-TR-2022-02.json")));
+
+    exportCsv(rowStream, "TR", "5")
+        .onComplete(
+            context.asyncAssertFailure(
+                t -> {
+                  Throwable expected =
+                      catchThrowable(() -> Counter5Utils.fromJSON(INVALID_REPORT.encode()));
+                  assertThat(t).isInstanceOf(expected.getClass()).hasMessage(expected.getMessage());
+                  assertThat(rowStream.closed).isTrue();
+                  assertThat(rowStream.deliveredRows).isEqualTo(2);
+                }));
+  }
+
+  @Test
+  public void testRowStreamExceptionFails(TestContext context) {
+    RuntimeException exception = new RuntimeException("stream failed");
+    RowStreamStub rowStream = counter5RowStream();
+    rowStream.failure = exception;
+
+    exportCsv(rowStream, "TR", "5")
+        .onComplete(context.asyncAssertFailure(t -> assertThat(t).isSameAs(exception)));
+  }
+
+  private Future<String> exportCsv(RowStream<Row> rowStream, String reportName, String version) {
+    return createExportMultipleMonthsResponseByReportVersion(
+            rule.vertx().getOrCreateContext(), rowStream, reportName, "csv", version)
+        .map(response -> (String) response.getEntity());
+  }
+
+  private static void assertMergedFirstQuarter2022(String csv, String reportId, String row) {
+    assertThat(csv.lines())
+        .contains(
+            "Report_ID," + reportId,
+            "Reporting_Period,Begin_Date=2022-01-01; End_Date=2022-03-31",
+            row);
+  }
+
+  private static RowStreamStub counter5RowStream() {
+    return rowStream(
+        "63-d71-R5-TR-2022-01.json", "63-d71-R5-TR-2022-02.json", "63-d71-R5-TR-2022-03.json");
+  }
+
+  private static RowStreamStub counter51RowStream() {
+    return rowStream(
+        "63-d71-R51-TR-2022-01.json", "63-d71-R51-TR-2022-02.json", "63-d71-R51-TR-2022-03.json");
+  }
+
+  private static RowStreamStub rowStream(String... fileNames) {
+    return new RowStreamStub(
+        Stream.of(fileNames).map(ReportExportHelperMultipleMonthsTest::row).toList());
+  }
+
+  private static Row row(String fileName) {
+    return new JsonbRow(jsonb(fileName));
+  }
+
+  private static JsonObject jsonb(String fileName) {
+    try {
+      return new JsonObject(
+          Resources.toString(Resources.getResource(SAMPLE_DATA + fileName), UTF_8));
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private record JsonbRow(JsonObject jsonb) implements Row {
+
+    @Override
+    public String getColumnName(int pos) {
+      return "jsonb";
+    }
+
+    @Override
+    public int getColumnIndex(String column) {
+      return 0;
+    }
+
+    @Override
+    public Object getValue(int pos) {
+      return jsonb;
+    }
+
+    @Override
+    public Tuple addValue(Object value) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int size() {
+      return 1;
+    }
+
+    @Override
+    public void clear() {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<Class<?>> types() {
+      return List.of(JsonObject.class);
+    }
+  }
+
+  /**
+   * Delivers its rows on the current context until it is paused or closed, like a database row
+   * stream, then ends or fails with {@link #failure}.
+   */
+  private static class RowStreamStub implements RowStream<Row> {
+
+    private final Iterator<Row> rows;
+    private Context context;
+    private Handler<Row> handler;
+    private Handler<Void> endHandler;
+    private Handler<Throwable> exceptionHandler;
+    private Throwable failure;
+    private boolean paused;
+    private boolean closed;
+    private int deliveredRows;
+
+    RowStreamStub(List<Row> rows) {
+      this.rows = rows.iterator();
+    }
+
+    @Override
+    public RowStream<Row> handler(Handler<Row> handler) {
+      this.handler = handler;
+      context = Vertx.currentContext();
+      context.runOnContext(v -> deliver());
+      return this;
+    }
+
+    @Override
+    public RowStream<Row> endHandler(Handler<Void> endHandler) {
+      this.endHandler = endHandler;
+      return this;
+    }
+
+    @Override
+    public RowStream<Row> exceptionHandler(Handler<Throwable> exceptionHandler) {
+      this.exceptionHandler = exceptionHandler;
+      return this;
+    }
+
+    @Override
+    public RowStream<Row> pause() {
+      paused = true;
+      return this;
+    }
+
+    @Override
+    public RowStream<Row> resume() {
+      paused = false;
+      context.runOnContext(v -> deliver());
+      return this;
+    }
+
+    @Override
+    public RowStream<Row> fetch(long amount) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Future<Void> close() {
+      closed = true;
+      return Future.succeededFuture();
+    }
+
+    private void deliver() {
+      while (!paused && !closed && rows.hasNext()) {
+        deliveredRows++;
+        handler.handle(rows.next());
+      }
+      if (paused || closed) {
+        return;
+      }
+      if (failure == null) {
+        endHandler.handle(null);
+      } else {
+        exceptionHandler.handle(failure);
+      }
+    }
+  }
+}
