@@ -589,7 +589,7 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
             Tuple.tuple(),
             1,
             rowStreamPromise::complete)
-        .onFailure(rowStreamPromise::fail);
+        .onFailure(rowStreamPromise::tryFail);
     return rowStreamPromise.future();
   }
 }

@@ -31,8 +31,7 @@ import org.olf.erm.usage.counter41.Counter4Utils;
 public class ReportExportHelper {
 
   public static final String CREATED_BY_SUFFIX = "via FOLIO eUsage app";
-  public static final List<String> SUPPORTED_VIEWS =
-      List.of("DR_D1", "TR_B1", "TR_B3", "TR_J1", "TR_J3", "TR_J4");
+  public static final List<String> SUPPORTED_VIEWS = ReportExportRelease.R5_SUPPORTED_VIEWS;
   public static final String UNSUPPORTED_FORMAT_MSG = "Requested format \"%s\" is not supported.";
   public static final String NO_REPORT_DATA = "Entity does not contain report data";
   public static final String NO_CSV_MAPPER_AVAILABLE = "No csv mapper available";
@@ -145,7 +144,7 @@ public class ReportExportHelper {
         .recover(t -> succeededFuture(BY_ID.serverError().apply(t.getMessage())));
   }
 
-  public static Response createExportResponseByFormat(CounterReport cr, String format) {
+  private static Response createExportResponseByFormat(CounterReport cr, String format) {
     if (!SUPPORTED_FORMATS.contains(format)) {
       return GetCounterReportsExportByIdResponse.respond400WithTextPlain(
           String.format(UNSUPPORTED_FORMAT_MSG, format));
@@ -166,7 +165,7 @@ public class ReportExportHelper {
 
     String csv;
     try {
-      csv = release.get().storedReportToCsv(cr.getReport());
+      csv = stamp(release.get(), release.get().storedReportToCsv(cr.getReport()));
     } catch (Exception e) {
       return GetCounterReportsExportByIdResponse.respond500WithTextPlain(e.getMessage());
     }
@@ -240,10 +239,15 @@ public class ReportExportHelper {
 
   private static String toCsv(ReportExportRelease release, Object report) {
     try {
-      return release.toCsv(report);
+      return stamp(release, release.writeCsv(report));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** Stamps {@code Created} and {@code Created_By} for releases that require it. */
+  private static String stamp(ReportExportRelease release, String csv) {
+    return release.isStamped() ? replaceCreated(replaceCreatedBy(csv)) : csv;
   }
 
   /** Renders CSV as the requested format, {@code csv} or {@code xlsx}. */

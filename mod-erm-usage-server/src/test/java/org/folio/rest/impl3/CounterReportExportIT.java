@@ -457,9 +457,14 @@ class CounterReportExportIT {
     assertMatchesExpectedIgnoringItemOrder(testData.release, data.expectedFile, csv);
   }
 
+  /**
+   * Pins current behavior: the master report name is derived from the view name as given, so {@code
+   * tr_j1} queries report name {@code tr}, finds no rows, and returns 500. Case-insensitive report
+   * names are a follow-up, not part of MODEUS-193.
+   */
   @ParameterizedTest
   @EnumSource(ExportFormat.class)
-  void testExportByProviderIdWithLowerCaseR5ViewName(ExportFormat exportFormat) {
+  void testExportByProviderIdWithLowerCaseR5ViewNameFindsNoReports(ExportFormat exportFormat) {
     TestData testData = TestData.REPORT_5_TR;
     getExportByProviderId(
             testData.providerId,

@@ -8,6 +8,7 @@ import com.google.common.io.Resources;
 import io.vertx.core.json.JsonObject;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -88,5 +89,16 @@ class ReportExportReleaseTest {
     assertThatThrownBy(() -> ReportExportRelease.R51.viewConverter(reportName))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("No enum constant org.olf.erm.usage.counter51.ReportType." + reportName);
+  }
+
+  /**
+   * {@code Counter5Utils.fromJSON} catches its own {@code Counter5UtilsException} and returns
+   * {@code null} for an unknown report type, so the export by id answers 500 {@code No csv mapper
+   * available}.
+   */
+  @Test
+  void testThatR5StoredReportOfUnknownTypeYieldsNoCsv() throws Exception {
+    Object reportData = Map.of("Report_Header", Map.of("Report_ID", "XYZ"));
+    assertThat(ReportExportRelease.R5.storedReportToCsv(reportData)).isNull();
   }
 }

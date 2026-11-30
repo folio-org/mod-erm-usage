@@ -103,6 +103,51 @@ class RowStreamMergerTest {
   }
 
   @Test
+  void testThatNullReportIsPassedToMerger(VertxTestContext testContext) {
+    FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "null", "c"), null);
+    merge(rowStream, row -> "null".equals(row) ? null : row)
+        .onComplete(
+            testContext.succeeding(
+                result ->
+                    testContext.verify(
+                        () -> {
+                          assertThat(result).isEqualTo("anullc");
+                          testContext.completeNow();
+                        })));
+  }
+
+  @Test
+  void testThatMergeFailureClosesStreamBeforeFailing(VertxTestContext testContext) {
+    FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
+    IllegalStateException failure = new IllegalStateException("cannot merge");
+    Promise<String> promise = Promise.promise();
+    context.runOnContext(
+        v -> {
+          RowStreamMerger.<String, String>merge(
+                  context,
+                  rowStream,
+                  row -> row,
+                  (merged, next) -> {
+                    throw failure;
+                  })
+              .onSuccess(promise::complete)
+              .onFailure(promise::fail);
+          rowStream.start();
+        });
+    promise
+        .future()
+        .onComplete(
+            testContext.failing(
+                t ->
+                    testContext.verify(
+                        () -> {
+                          assertThat(t).isSameAs(failure);
+                          assertThat(rowStream.closed).isTrue();
+                          testContext.completeNow();
+                        })));
+  }
+
+  @Test
   void testThatProcessingFailureClosesStreamBeforeFailing(VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot parse b");

@@ -1,9 +1,5 @@
 package org.folio.rest.util;
 
-import static org.folio.rest.util.ReportExportHelper.SUPPORTED_VIEWS;
-import static org.folio.rest.util.ReportExportHelper.replaceCreated;
-import static org.folio.rest.util.ReportExportHelper.replaceCreatedBy;
-
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.json.Json;
 import java.io.IOException;
@@ -59,10 +55,10 @@ public enum ReportExportRelease {
     @Override
     @SuppressWarnings({"rawtypes", "unchecked"})
     UnaryOperator<Object> viewConverter(String reportName) {
-      if (!SUPPORTED_VIEWS.contains(reportName.toUpperCase())) {
+      if (!R5_SUPPORTED_VIEWS.contains(reportName.toUpperCase())) {
         return UnaryOperator.identity();
       }
-      // a new converter per report, as before
+      // creates a converter per report; reusing one across reports is out of scope (MODEUS-193)
       return report -> {
         Converter converter = ReportConverter.create(reportName);
         return converter.convert(report);
@@ -87,7 +83,7 @@ public enum ReportExportRelease {
       } catch (Counter5UtilsException e) {
         throw new ReportParseException(e);
       }
-      return report == null ? null : toCsv(report);
+      return report == null ? null : writeCsv(report);
     }
   },
 
@@ -107,7 +103,6 @@ public enum ReportExportRelease {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     Object merge(Object merged, Object next) {
       return Counter51Utils.mergeReports(List.of((ObjectNode) merged, (ObjectNode) next));
     }
@@ -122,9 +117,13 @@ public enum ReportExportRelease {
 
     @Override
     String storedReportToCsv(Object reportData) throws IOException {
-      return toCsv(reportData);
+      return writeCsv(reportData);
     }
   };
+
+  /** COUNTER 5 Standard Views the R5 export converts Master Reports into. */
+  static final List<String> R5_SUPPORTED_VIEWS =
+      List.of("DR_D1", "TR_B1", "TR_B3", "TR_J1", "TR_J3", "TR_J4");
 
   private final ReportReleaseVersion releaseVersion;
   private final boolean stamped;
@@ -170,23 +169,21 @@ public enum ReportExportRelease {
   abstract String writeCsv(Object report) throws IOException;
 
   /**
-   * Writes a report as CSV and, for COUNTER 5 and later, stamps {@code Created} and {@code
-   * Created_By}.
+   * Whether exported CSV gets {@code Created} and {@code Created_By} stamped (COUNTER 5 and later).
    */
-  String toCsv(Object report) throws IOException {
-    String csv = writeCsv(report);
-    return stamped ? replaceCreated(replaceCreatedBy(csv)) : csv;
+  boolean isStamped() {
+    return stamped;
   }
 
   /**
-   * Writes a single stored report as CSV, used by the export of one report by id.
+   * Writes a single stored report as CSV, unstamped, used by the export of one report by id.
    *
    * @param reportData the {@code report} field of a {@code CounterReport}
    * @return the CSV, or {@code null} if the report could not be parsed
    */
   String storedReportToCsv(Object reportData) throws Exception {
     Object report = parse(reportData);
-    return report == null ? null : toCsv(report);
+    return report == null ? null : writeCsv(report);
   }
 
   /**

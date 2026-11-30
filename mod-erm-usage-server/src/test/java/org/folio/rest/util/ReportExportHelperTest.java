@@ -3,11 +3,19 @@ package org.folio.rest.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.folio.rest.util.ClockProvider.FIXED_CLOCK_STRING;
 import static org.folio.rest.util.ReportExportHelper.CREATED_BY_SUFFIX;
+import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_COUNTER_VERSION_MSG;
+import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_FORMAT_MSG;
 import static org.folio.rest.util.ReportExportHelper.createDownloadResponseByReportVersion;
+import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
 import static org.folio.rest.util.ReportExportHelper.replaceCreated;
 import static org.folio.rest.util.ReportExportHelper.replaceCreatedBy;
 
+import io.vertx.core.Future;
+import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.RowStream;
+import java.util.function.Supplier;
 import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.model.Report;
 import org.junit.AfterClass;
@@ -83,5 +91,32 @@ public class ReportExportHelperTest {
             createDownloadResponseByReportVersion(
                 new CounterReport().withRelease("5").withReport(null)))
         .isNull();
+  }
+
+  @Test
+  public void testThatInvalidMultipleMonthsRequestsOpenNoRowStream() {
+    Supplier<Future<RowStream<Row>>> noRowStream =
+        () -> {
+          throw new AssertionError("RowStream must not be opened");
+        };
+
+    assertResponse(
+        createExportMultipleMonthsResponse(null, "TR", "5", "tsv", noRowStream),
+        400,
+        UNSUPPORTED_FORMAT_MSG.formatted("tsv"));
+    assertResponse(
+        createExportMultipleMonthsResponse(null, "TR", "3", "csv", noRowStream),
+        400,
+        UNSUPPORTED_COUNTER_VERSION_MSG.formatted("3"));
+    assertResponse(
+        createExportMultipleMonthsResponse(null, "XYZ", "5.1", "xlsx", noRowStream),
+        500,
+        "No enum constant org.olf.erm.usage.counter51.ReportType.XYZ");
+  }
+
+  private static void assertResponse(Future<Response> future, int status, String body) {
+    assertThat(future.succeeded()).isTrue();
+    assertThat(future.result().getStatus()).isEqualTo(status);
+    assertThat(future.result().getEntity()).isEqualTo(body);
   }
 }
