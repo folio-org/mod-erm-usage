@@ -218,11 +218,6 @@ public class ReportExportHelper {
   /**
    * Merges the reports of a {@code RowStream<Row>}, where the first column of each {@code Row}
    * represents a {@link CounterReport}, into a single report. Rows are processed one at a time.
-   *
-   * @param vertxContext The Vert.x context for handling blocking operations.
-   * @param rowStream The {@code RowStream<Row>} to process.
-   * @param reportMerger Merges the report of each row into the reports merged so far.
-   * @return A Future that completes with the merged report
    */
   private static <T> Future<T> mergeRowStream(
       Context vertxContext, RowStream<Row> rowStream, ReportMerger<T> reportMerger) {
