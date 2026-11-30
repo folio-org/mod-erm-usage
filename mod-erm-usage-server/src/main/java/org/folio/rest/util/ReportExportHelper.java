@@ -29,6 +29,7 @@ import org.folio.rest.tools.utils.BinaryOutStream;
 import org.niso.schemas.counter.Report;
 import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter41.Counter4Utils;
+import org.olf.erm.usage.counter41.Counter4Utils.ReportMergeException;
 import org.olf.erm.usage.counter50.Counter5Utils;
 import org.olf.erm.usage.counter50.Counter5Utils.Counter5UtilsException;
 import org.olf.erm.usage.counter50.converter.ReportConverter;
@@ -358,7 +359,8 @@ public class ReportExportHelper {
    */
   @FunctionalInterface
   private interface ReportMerger<T> {
-    T merge(T mergedReport, CounterReport counterReport) throws Exception;
+    T merge(T mergedReport, CounterReport counterReport)
+        throws ReportMergeException, Counter5UtilsException;
   }
 
   private static class CounterReportAPIRuntimeException extends RuntimeException {
