@@ -4,8 +4,8 @@ import static io.vertx.core.Future.succeededFuture;
 import static org.folio.rest.persist.PostgresClient.DEFAULT_JSONB_FIELD_NAME;
 import static org.folio.rest.util.Constants.TABLE_NAME_COUNTER_REPORTS;
 import static org.folio.rest.util.ReportExportHelper.createDownloadResponseByReportVersion;
-import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponseByReportVersion;
-import static org.folio.rest.util.ReportExportHelper.createExportResponseByFormat;
+import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
+import static org.folio.rest.util.ReportExportHelper.createExportResponse;
 import static org.folio.rest.util.ReportExportHelper.createGetMultipleReportsCQL;
 import static org.folio.rest.util.ReportUploadErrorCode.MAXIMUM_FILESIZE_EXCEEDED;
 import static org.folio.rest.util.ReportUploadErrorCode.MULTIPLE_FILES_NOT_SUPPORTED;
@@ -13,6 +13,7 @@ import static org.folio.rest.util.ReportUploadErrorCode.UNSUPPORTED_FILE_FORMAT;
 
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Context;
+import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
@@ -542,26 +543,13 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
       Handler<AsyncResult<Response>> asyncResultHandler,
       Context vertxContext) {
 
-    PgUtil.postgresClient(vertxContext, okapiHeaders)
-        .getById(
-            TABLE_NAME_COUNTER_REPORTS,
-            id,
-            CounterReport.class,
-            ar -> {
-              if (ar.succeeded()) {
-                vertxContext
-                    .executeBlocking(() -> createExportResponseByFormat(ar.result(), format))
-                    .onSuccess(resp -> asyncResultHandler.handle(succeededFuture(resp)))
-                    .onFailure(
-                        t ->
-                            asyncResultHandler.handle(
-                                succeededFuture(
-                                    GetCounterReportsExportByIdResponse.respond500WithTextPlain(
-                                        t.getMessage()))));
-              } else {
-                ValidationHelper.handleError(ar.cause(), asyncResultHandler);
-              }
-            });
+    VertxUtil.<CounterReport>toFuture(
+            handler ->
+                PgUtil.postgresClient(vertxContext, okapiHeaders)
+                    .getById(TABLE_NAME_COUNTER_REPORTS, id, CounterReport.class, handler))
+        .onSuccess(
+            cr -> createExportResponse(vertxContext, cr, format).onComplete(asyncResultHandler))
+        .onFailure(t -> ValidationHelper.handleError(t, asyncResultHandler));
   }
 
   @Override
@@ -578,6 +566,17 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
           Context vertxContext) {
 
     CQLWrapper cql = createGetMultipleReportsCQL(id, name, aversion, begin, end);
+    createExportMultipleMonthsResponse(
+            vertxContext,
+            name,
+            aversion,
+            format,
+            () -> selectReportRowStream(cql, okapiHeaders, vertxContext))
+        .onComplete(asyncResultHandler);
+  }
+
+  private static Future<RowStream<Row>> selectReportRowStream(
+      CQLWrapper cql, Map<String, String> okapiHeaders, Context vertxContext) {
     Promise<RowStream<Row>> rowStreamPromise = Promise.promise();
     PgUtil.postgresClient(vertxContext, okapiHeaders)
         .selectReadStream(
@@ -591,20 +590,6 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
             1,
             rowStreamPromise::complete)
         .onFailure(rowStreamPromise::fail);
-
-    rowStreamPromise
-        .future()
-        .compose(
-            rowStream ->
-                createExportMultipleMonthsResponseByReportVersion(
-                    vertxContext, rowStream, name, format, aversion))
-        .transform(
-            ar ->
-                (ar.succeeded())
-                    ? succeededFuture(ar.result())
-                    : succeededFuture(
-                        GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-                            .respond500WithTextPlain(ar.cause().getMessage())))
-        .onComplete(asyncResultHandler);
+    return rowStreamPromise.future();
   }
 }

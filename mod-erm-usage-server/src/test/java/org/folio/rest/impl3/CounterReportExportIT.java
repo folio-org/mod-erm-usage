@@ -41,6 +41,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.olf.erm.usage.counter.common.ExcelUtil;
 
 @Setup
@@ -56,6 +57,8 @@ class CounterReportExportIT {
   private static final String EXPECTED_DIR = "/export/expected/";
   private static final String R4_RUN_DATE_PLACEHOLDER = "<run date>";
   private static final String MERGED_REPORT_IS_NULL = "Merged report is null";
+  private static final String NO_ENUM_CONSTANT_MSG =
+      "No enum constant org.olf.erm.usage.counter51.ReportType.%s";
 
   @BeforeAll
   static void beforeAll() {
@@ -468,6 +471,38 @@ class CounterReportExportIT {
         .then()
         .statusCode(500)
         .body(equalTo(MERGED_REPORT_IS_NULL));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"XYZ", "tr_j3"})
+  void testExportByProviderIdWithInvalidR51ReportName(String reportName) {
+    TestData testData = TestData.REPORT_51_TR;
+    getExportByProviderId(
+            testData.providerId,
+            reportName,
+            testData.release,
+            testData.beginDate,
+            testData.endDate,
+            CSV.format)
+        .then()
+        .statusCode(500)
+        .body(equalTo(NO_ENUM_CONSTANT_MSG.formatted(reportName)));
+  }
+
+  @Test
+  void testExportByProviderIdWithUnsupportedVersionAndUnsupportedFormat() {
+    TestData testData = TestData.REPORT_5_TR;
+    String requestedFormat = "tsv";
+    getExportByProviderId(
+            testData.providerId,
+            testData.reportName,
+            "3",
+            testData.beginDate,
+            testData.endDate,
+            requestedFormat)
+        .then()
+        .statusCode(400)
+        .body(equalTo(UNSUPPORTED_FORMAT_MSG.formatted(requestedFormat)));
   }
 
   @Test
