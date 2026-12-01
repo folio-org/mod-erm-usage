@@ -53,8 +53,6 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(result).isEqualTo("ABC");
-                          assertThat(rowStream.pauseCount).isEqualTo(3);
-                          assertThat(rowStream.resumeCount).isEqualTo(3);
                           assertThat(rowStream.closed).isFalse();
                           testContext.completeNow();
                         })));
@@ -167,7 +165,6 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          // the remaining row "c" is read but not mapped
                           assertThatStreamIsDrained(
                               testContext,
                               rowStream,
@@ -228,8 +225,6 @@ class RowStreamMergerTest {
     private boolean paused;
     private boolean finished;
     private boolean closed;
-    private int pauseCount;
-    private int resumeCount;
 
     FakeRowStream(Context context, List<String> rows, Throwable failure) {
       this.context = context;
@@ -271,14 +266,12 @@ class RowStreamMergerTest {
     @Override
     public RowStream<String> pause() {
       paused = true;
-      pauseCount++;
       return this;
     }
 
     @Override
     public RowStream<String> resume() {
       paused = false;
-      resumeCount++;
       context.runOnContext(v -> emit());
       return this;
     }

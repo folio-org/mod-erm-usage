@@ -31,7 +31,6 @@ import org.olf.erm.usage.counter41.Counter4Utils;
 public class ReportExportHelper {
 
   public static final String CREATED_BY_SUFFIX = "via FOLIO eUsage app";
-  public static final List<String> SUPPORTED_VIEWS = ReportExportRelease.R5_SUPPORTED_VIEWS;
   public static final String UNSUPPORTED_FORMAT_MSG = "Requested format \"%s\" is not supported.";
   public static final String NO_REPORT_DATA = "Entity does not contain report data";
   public static final String NO_CSV_MAPPER_AVAILABLE = "No csv mapper available";
@@ -250,7 +249,6 @@ public class ReportExportHelper {
     return release.isStamped() ? replaceCreated(replaceCreatedBy(csv)) : csv;
   }
 
-  /** Renders CSV as the requested format, {@code csv} or {@code xlsx}. */
   private static Response render(String csv, String format, ExportResponses responses) {
     if (!"xlsx".equals(format)) {
       return responses.csv().apply(csv);

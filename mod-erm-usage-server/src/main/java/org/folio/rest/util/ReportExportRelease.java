@@ -23,7 +23,7 @@ import org.olf.erm.usage.counter51.ReportType;
  *
  * <p>Reports are passed around as {@code Object}, the type the COUNTER 5 libraries use.
  */
-public enum ReportExportRelease {
+enum ReportExportRelease {
   R4(ReportReleaseVersion.R4, false) {
     @Override
     Object parse(Object reportData) {
@@ -58,7 +58,6 @@ public enum ReportExportRelease {
       if (!R5_SUPPORTED_VIEWS.contains(reportName.toUpperCase())) {
         return UnaryOperator.identity();
       }
-      // creates a converter per report; reusing one across reports is out of scope (MODEUS-193)
       return report -> {
         Converter converter = ReportConverter.create(reportName);
         return converter.convert(report);
@@ -110,7 +109,6 @@ public enum ReportExportRelease {
     @Override
     String writeCsv(Object report) throws IOException {
       StringWriter stringWriter = new StringWriter();
-      // report is statically typed Object, which selects writeReportAsCsv(Object, Appendable)
       Counter51Utils.writeReportAsCsv(report, stringWriter);
       return stringWriter.toString();
     }
@@ -139,7 +137,7 @@ public enum ReportExportRelease {
    * @param version the release string
    * @return the matching release, or an empty {@code Optional} if the release is not supported
    */
-  public static Optional<ReportExportRelease> fromVersion(String version) {
+  static Optional<ReportExportRelease> fromVersion(String version) {
     return Arrays.stream(values())
         .filter(release -> release.releaseVersion.getVersion().equals(version))
         .findFirst();
@@ -162,10 +160,8 @@ public enum ReportExportRelease {
    */
   abstract UnaryOperator<Object> viewConverter(String reportName);
 
-  /** Merges two reports with the release library. */
   abstract Object merge(Object merged, Object next) throws Exception;
 
-  /** Writes a report as CSV with the release library. */
   abstract String writeCsv(Object report) throws IOException;
 
   /**

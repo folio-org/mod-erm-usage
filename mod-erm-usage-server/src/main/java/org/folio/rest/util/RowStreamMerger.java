@@ -51,6 +51,15 @@ public final class RowStreamMerger {
     Accumulator<T> accumulator = new Accumulator<>();
 
     rowStream
+        .endHandler(
+            v -> {
+              if (accumulator.merged == null) {
+                promise.tryFail(MERGED_REPORT_IS_NULL);
+              } else {
+                promise.tryComplete(accumulator.merged);
+              }
+            })
+        .exceptionHandler(promise::tryFail)
         .handler(
             row -> {
               if (promise.future().isComplete()) {
@@ -71,30 +80,18 @@ public final class RowStreamMerger {
                   .onFailure(
                       t -> {
                         promise.tryFail(t);
-                        // drain instead of close(), so RMB releases the connection
                         rowStream.resume();
                       });
-            })
-        .endHandler(
-            v -> {
-              if (accumulator.merged == null) {
-                promise.tryFail(MERGED_REPORT_IS_NULL);
-              } else {
-                promise.tryComplete(accumulator.merged);
-              }
-            })
-        .exceptionHandler(promise::tryFail);
+            });
 
     return promise.future();
   }
 
-  /** A function that may throw a checked exception. */
   @FunctionalInterface
   public interface ThrowingFunction<T, R> {
     R apply(T t) throws Exception;
   }
 
-  /** A binary operator that may throw a checked exception. */
   @FunctionalInterface
   public interface ThrowingBinaryOperator<T> {
     T apply(T left, T right) throws Exception;

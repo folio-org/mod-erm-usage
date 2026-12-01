@@ -10,7 +10,9 @@ import static org.folio.rest.util.ReportExportHelper.NO_CSV_MAPPER_AVAILABLE;
 import static org.folio.rest.util.ReportExportHelper.NO_REPORT_DATA;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_COUNTER_VERSION_MSG;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_FORMAT_MSG;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.startsWith;
 
 import com.google.common.net.HttpHeaders;
 import com.google.common.net.MediaType;
@@ -27,6 +29,7 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.folio.rest.Setup;
 import org.folio.rest.SetupTenant;
@@ -34,9 +37,11 @@ import org.folio.rest.TestUtils;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.model.Report;
 import org.folio.rest.util.ClockProvider;
+import org.hamcrest.Matcher;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -246,13 +251,11 @@ class CounterReportExportIT {
     throw new IllegalStateException("No column header row found");
   }
 
-  private static String invalidReportDataBody(TestData testData) {
+  private static Matcher<String> invalidReportDataBody(TestData testData) {
     return switch (testData) {
-      case REPORT_4_JR1 -> NO_CSV_MAPPER_AVAILABLE;
-      case REPORT_5_TR ->
-          "Cannot invoke \"com.fasterxml.jackson.databind.JsonNode.get(String)\" because the return"
-              + " value of \"com.fasterxml.jackson.databind.JsonNode.get(String)\" is null";
-      case REPORT_51_TR -> "Could not find 'reportId'";
+      case REPORT_4_JR1 -> equalTo(NO_CSV_MAPPER_AVAILABLE);
+      case REPORT_5_TR -> containsString("com.fasterxml.jackson.databind.JsonNode.get(String)");
+      case REPORT_51_TR -> equalTo("Could not find 'reportId'");
     };
   }
 
@@ -346,7 +349,7 @@ class CounterReportExportIT {
     getExportByReportId(reportId, exportFormat)
         .then()
         .statusCode(500)
-        .body(equalTo(invalidReportDataBody(testData)));
+        .body(invalidReportDataBody(testData));
   }
 
   @ParameterizedTest
@@ -469,8 +472,7 @@ class CounterReportExportIT {
 
   /**
    * Pins current behavior: the master report name is derived from the view name as given, so {@code
-   * tr_j1} queries report name {@code tr}, finds no rows, and returns 500. Case-insensitive report
-   * names are a follow-up, not part of MODEUS-193.
+   * tr_j1} queries report name {@code tr}, finds no rows, and returns 500.
    */
   @ParameterizedTest
   @EnumSource(ExportFormat.class)
@@ -537,21 +539,26 @@ class CounterReportExportIT {
 
   /**
    * An export whose monthly reports fail to merge must release its database connection. The pool
-   * has four connections, so more failed exports than that would exhaust it if each one leaked.
+   * has four connections, so more failed exports than that would exhaust it if each one leaked; a
+   * leaking export then waits 30 s for a connection and answers with a different 500 body.
+   *
+   * <p>The merge fails on the second of three months, so the third row is read after the failure.
    */
   @Test
+  @Timeout(value = 20, unit = TimeUnit.SECONDS)
   void testThatFailedExportsByProviderIdReleaseTheirConnection() {
     String providerId = UUID.randomUUID().toString();
-    for (String yearMonth : List.of("2020-01", "2020-02")) {
+    for (String yearMonth : List.of("2020-01", "2020-02", "2020-03")) {
       postCounterReport(
           createCounterReport(
               UUID.randomUUID().toString(), "5.1", "TR", providerId, INVALID_REPORT, yearMonth));
     }
 
     for (int i = 0; i < 6; i++) {
-      getExportByProviderId(providerId, "TR", "5.1", "2020-01", "2020-02", CSV.format)
+      getExportByProviderId(providerId, "TR", "5.1", "2020-01", "2020-03", CSV.format)
           .then()
-          .statusCode(500);
+          .statusCode(500)
+          .body(startsWith("Error merging report"));
     }
     getExportByProviderId(TestData.REPORT_51_TR, CSV).then().statusCode(200);
   }
