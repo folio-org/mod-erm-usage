@@ -3,12 +3,13 @@ package org.folio.rest.impl3;
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.folio.rest.TestResources.PROVIDER;
-import static org.folio.rest.TestResources.R51_SAMPLE_DRD2_OK;
-import static org.folio.rest.TestResources.R51_SAMPLE_DR_INVALID_ATTRIBUTES;
-import static org.folio.rest.TestResources.R51_SAMPLE_DR_INVALID_DATA;
-import static org.folio.rest.TestResources.R51_SAMPLE_DR_OK;
+import static org.folio.rest.TestResources.R51_SAMPLE_DRD2_JSON;
+import static org.folio.rest.TestResources.R51_SAMPLE_DR_JSON;
+import static org.folio.rest.TestResources.R51_SAMPLE_DR_JSON_INVALID_ATTRIBUTES;
+import static org.folio.rest.TestResources.R51_SAMPLE_DR_JSON_INVALID_DATA;
 import static org.folio.rest.TestResources.R51_SAMPLE_TR_TSV;
 import static org.folio.rest.TestResources.R51_SAMPLE_TR_XLSX;
+import static org.folio.rest.TestResources.R51_SAMPLE_TR_XLSX_INVALID_ATTRIBUTES;
 import static org.folio.rest.TestUtils.assertReportUploadErrorResponse;
 import static org.folio.rest.util.Constants.TABLE_NAME_COUNTER_REPORTS;
 import static org.folio.rest.util.Constants.TABLE_NAME_UDP;
@@ -54,8 +55,11 @@ class CounterReportR5UploadIT {
         "2022-01", "2022-02", "2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08",
         "2022-09", "2022-10", "2022-11", "2022-12"
       };
-  static final String MSG_EXPECTED_ATTRIBUTES =
+  static final String MSG_EXPECTED_DR_ATTRIBUTES =
       "Expected 'reportAttributes' to be: {\"Attributes_To_Show\":[\"Access_Method\"]";
+  static final String MSG_EXPECTED_TR_ATTRIBUTES =
+      "Expected 'reportAttributes' to be: "
+          + "{\"Attributes_To_Show\":[\"YOP\",\"Access_Type\",\"Access_Method\"]";
   static final String MSG_UNRECOGNIZED_FIELD = "Unrecognized field \"foo\"";
   static final String MSG_UNSUPPORTED_REPORT =
       "Supported report types for COUNTER Release 5 and 5.1 are: " + ReportType.getMasterReports();
@@ -166,24 +170,24 @@ class CounterReportR5UploadIT {
       return Stream.of(
           Arguments.of(
               "Unsupported Report - JSON",
-              R51_SAMPLE_DRD2_OK,
+              R51_SAMPLE_DRD2_JSON,
               UNSUPPORTED_REPORT_TYPE,
               MSG_UNSUPPORTED_REPORT),
           Arguments.of(
               "Invalid Data - JSON",
-              R51_SAMPLE_DR_INVALID_DATA,
+              R51_SAMPLE_DR_JSON_INVALID_DATA,
               INVALID_REPORT_CONTENT,
               MSG_UNRECOGNIZED_FIELD),
           Arguments.of(
               "Invalid Attributes - JSON",
-              R51_SAMPLE_DR_INVALID_ATTRIBUTES,
+              R51_SAMPLE_DR_JSON_INVALID_ATTRIBUTES,
               INVALID_REPORT_CONTENT,
-              MSG_EXPECTED_ATTRIBUTES),
+              MSG_EXPECTED_DR_ATTRIBUTES),
           Arguments.of(
               "Invalid Attributes - XLSX",
-              R51_SAMPLE_DR_INVALID_ATTRIBUTES,
+              R51_SAMPLE_TR_XLSX_INVALID_ATTRIBUTES,
               INVALID_REPORT_CONTENT,
-              MSG_EXPECTED_ATTRIBUTES));
+              MSG_EXPECTED_TR_ATTRIBUTES));
     }
   }
 
@@ -191,8 +195,8 @@ class CounterReportR5UploadIT {
     @Override
     public Stream<? extends Arguments> provideArguments(ExtensionContext context) {
       return Stream.of(
-          Arguments.of("DR - JSON", R51_SAMPLE_DR_OK, false),
-          Arguments.of("DR - JSON (old registry domain)", R51_SAMPLE_DR_OK, true),
+          Arguments.of("DR - JSON", R51_SAMPLE_DR_JSON, false),
+          Arguments.of("DR - JSON (old registry domain)", R51_SAMPLE_DR_JSON, true),
           Arguments.of("TR - TSV", R51_SAMPLE_TR_TSV, false),
           Arguments.of("TR - TSV (old registry domain)", R51_SAMPLE_TR_TSV, true),
           Arguments.of("TR - XLSX", R51_SAMPLE_TR_XLSX, false));
