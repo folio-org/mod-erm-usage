@@ -142,7 +142,7 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          assertThatStreamIsDrained(testContext, rowStream);
+                          assertThatStreamIsDrained(testContext, rowStream, () -> {});
                         })));
   }
 
@@ -168,8 +168,10 @@ class RowStreamMergerTest {
                         () -> {
                           assertThat(t).isSameAs(failure);
                           // the remaining row "c" is read but not mapped
-                          assertThatStreamIsDrained(testContext, rowStream);
-                          assertThat(mapped).containsExactly("a");
+                          assertThatStreamIsDrained(
+                              testContext,
+                              rowStream,
+                              () -> assertThat(mapped).containsExactly("a"));
                         })));
   }
 
@@ -190,10 +192,11 @@ class RowStreamMergerTest {
 
   /**
    * Asserts that the stream is read to its end instead of being closed, because RMB releases the
-   * connection of a stream only when it ends.
+   * connection of a stream only when it ends. {@code afterDrain} runs once the stream has ended, so
+   * it sees every row the merger processed.
    */
   private static void assertThatStreamIsDrained(
-      VertxTestContext testContext, FakeRowStream rowStream) {
+      VertxTestContext testContext, FakeRowStream rowStream, Runnable afterDrain) {
     rowStream
         .ended
         .future()
@@ -204,6 +207,7 @@ class RowStreamMergerTest {
                         () -> {
                           assertThat(rowStream.rows).isEmpty();
                           assertThat(rowStream.closed).isFalse();
+                          afterDrain.run();
                           testContext.completeNow();
                         })));
   }
