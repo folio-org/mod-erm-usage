@@ -523,7 +523,7 @@ class CounterReportExportIT {
   }
 
   @Test
-  void testThatR4ExportsAreNotStamped() {
+  void testThatR4ExportsKeepTheirCreatedHeaders() {
     TestData testData = TestData.REPORT_4_JR1;
     String byReportId =
         getExportByReportId(testData.reportId, CSV).then().statusCode(200).extract().asString();

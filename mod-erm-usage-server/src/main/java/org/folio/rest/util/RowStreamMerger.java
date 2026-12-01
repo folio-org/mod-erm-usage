@@ -4,6 +4,7 @@ import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.sqlclient.RowStream;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Merges the rows of a {@link RowStream} into a single report.
@@ -37,17 +38,17 @@ final class RowStreamMerger {
       Context vertxContext,
       RowStream<R> rowStream,
       ThrowingFunction<R, T> mapper,
-      ThrowingBinaryOperator<T> merger) {
+      ThrowingBinaryOperator<T> mergeReports) {
     Promise<T> promise = Promise.promise();
-    Accumulator<T> accumulator = new Accumulator<>();
+    AtomicReference<T> accumulated = new AtomicReference<>();
 
     rowStream
         .endHandler(
             v -> {
-              if (accumulator.merged == null) {
+              if (accumulated.get() == null) {
                 promise.tryFail(MERGED_REPORT_IS_NULL);
               } else {
-                promise.tryComplete(accumulator.merged);
+                promise.tryComplete(accumulated.get());
               }
             })
         .exceptionHandler(promise::tryFail)
@@ -61,10 +62,8 @@ final class RowStreamMerger {
                   .executeBlocking(
                       () -> {
                         T next = mapper.apply(row);
-                        accumulator.merged =
-                            accumulator.merged == null
-                                ? next
-                                : merger.apply(accumulator.merged, next);
+                        T current = accumulated.get();
+                        accumulated.set(current == null ? next : mergeReports.apply(current, next));
                         return null;
                       })
                   .onSuccess(v -> rowStream.resume())
@@ -76,9 +75,5 @@ final class RowStreamMerger {
             });
 
     return promise.future();
-  }
-
-  private static final class Accumulator<T> {
-    private T merged;
   }
 }

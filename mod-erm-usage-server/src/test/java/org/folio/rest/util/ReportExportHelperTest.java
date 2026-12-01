@@ -133,7 +133,7 @@ public class ReportExportHelperTest {
   }
 
   @Test
-  public void testThatR5ReportOfUnknownTypeByIdHasNoCsvMapper() throws Exception {
+  public void testThatExportByIdOfR5ReportOfUnknownTypeAnswersNoCsvMapper() throws Exception {
     Report report =
         new Report().withAdditionalProperty("Report_Header", Map.of("Report_ID", "XYZ"));
 
@@ -156,7 +156,7 @@ public class ReportExportHelperTest {
   }
 
   @Test
-  public void testThatR4ReportWithoutCsvMapperByIdHasNoCsvMapper() throws Exception {
+  public void testThatExportByIdOfR4ReportWithoutCsvMapperAnswersNoCsvMapper() throws Exception {
     for (String format : List.of("csv", "xlsx")) {
       assertResponse(exportById("4", new Report(), format), 500, NO_CSV_MAPPER_AVAILABLE, format);
     }

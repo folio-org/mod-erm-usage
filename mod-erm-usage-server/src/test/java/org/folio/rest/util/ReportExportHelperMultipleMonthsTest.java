@@ -156,7 +156,7 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperAnswersNullCsv(TestContext context) {
+  public void testCounter4ReportWithoutCsvMapperAnswers200WithNullBody(TestContext context) {
     export(counter4ReportWithoutCsvMapper(), "JR1", "4", "csv")
         .onComplete(
             context.asyncAssertSuccess(
@@ -167,7 +167,7 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperFailsAsXlsx(TestContext context) {
+  public void testCounter4ReportWithoutCsvMapperAnswers500AsXlsx(TestContext context) {
     String expected = catchThrowable(() -> ExcelUtil.fromCSV(null)).getMessage();
 
     export(counter4ReportWithoutCsvMapper(), "JR1", "4", "xlsx")

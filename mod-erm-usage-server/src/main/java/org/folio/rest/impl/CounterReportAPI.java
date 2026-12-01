@@ -546,7 +546,9 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
     PgUtil.postgresClient(vertxContext, okapiHeaders)
         .getById(TABLE_NAME_COUNTER_REPORTS, id, CounterReport.class)
         .onSuccess(
-            cr -> createExportResponse(vertxContext, cr, format).onComplete(asyncResultHandler))
+            counterReport ->
+                createExportResponse(vertxContext, counterReport, format)
+                    .onComplete(asyncResultHandler))
         .onFailure(t -> ValidationHelper.handleError(t, asyncResultHandler));
   }
 

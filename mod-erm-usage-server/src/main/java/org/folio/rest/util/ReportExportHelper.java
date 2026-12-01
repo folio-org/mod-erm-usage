@@ -127,37 +127,40 @@ public class ReportExportHelper {
   }
 
   /**
-   * Creates the export response for a single stored report.
+   * Creates the export response for a single stored report: 400 for an unsupported format, 404 if
+   * the report was not found, 422 if it has no report data, 500 for an unknown release or if no CSV
+   * can be written.
    *
-   * @param cr the stored report, {@code null} if it was not found
+   * @param counterReport the stored report, {@code null} if it was not found
    * @return a future holding the response; it never fails
    */
   public static Future<Response> createExportResponse(
-      Context vertxContext, CounterReport cr, String format) {
+      Context vertxContext, CounterReport counterReport, String format) {
     return vertxContext
-        .executeBlocking(() -> createExportResponseByFormat(cr, format))
+        .executeBlocking(() -> createExportResponseBlocking(counterReport, format))
         .recover(t -> succeededFuture(BY_ID.serverError().apply(t.getMessage())));
   }
 
-  private static Response createExportResponseByFormat(CounterReport cr, String format) {
+  private static Response createExportResponseBlocking(CounterReport counterReport, String format) {
     if (!SUPPORTED_FORMATS.contains(format)) {
       return GetCounterReportsExportByIdResponse.respond400WithTextPlain(
           String.format(UNSUPPORTED_FORMAT_MSG, format));
     }
 
-    if (cr == null) {
+    if (counterReport == null) {
       return GetCounterReportsExportByIdResponse.respond404();
     }
 
-    if (cr.getReport() == null) {
+    if (counterReport.getReport() == null) {
       return GetCounterReportsExportByIdResponse.respond422WithTextPlain(NO_REPORT_DATA);
     }
 
-    Optional<ReportExportRelease<?>> release = ReportExportRelease.fromVersion(cr.getRelease());
+    Optional<ReportExportRelease<?>> release =
+        ReportExportRelease.fromVersion(counterReport.getRelease());
     if (release.isEmpty()) {
-      return GetCounterReportsExportByIdResponse.respond500WithTextPlain(NO_CSV_MAPPER_AVAILABLE);
+      return BY_ID.serverError().apply(NO_CSV_MAPPER_AVAILABLE);
     }
-    return exportById(release.get(), cr.getReport(), format);
+    return exportById(release.get(), counterReport.getReport(), format);
   }
 
   private static <T> Response exportById(
@@ -165,15 +168,15 @@ public class ReportExportHelper {
     String csv;
     try {
       T report = release.parser().apply(reportData);
-      csv = report == null ? null : toCsv(release, report);
+      csv = report == null ? null : writeCsv(release, report);
     } catch (Exception e) {
-      return GetCounterReportsExportByIdResponse.respond500WithTextPlain(e.getMessage());
+      return BY_ID.serverError().apply(e.getMessage());
     }
 
     if (csv == null) {
-      return GetCounterReportsExportByIdResponse.respond500WithTextPlain(NO_CSV_MAPPER_AVAILABLE);
+      return BY_ID.serverError().apply(NO_CSV_MAPPER_AVAILABLE);
     }
-    return render(csv, format, BY_ID);
+    return toResponse(csv, format, BY_ID);
   }
 
   /**
@@ -215,7 +218,7 @@ public class ReportExportHelper {
       Supplier<Future<RowStream<Row>>> rowStreamSupplier) {
     UnaryOperator<T> viewConverter;
     try {
-      viewConverter = release.viewConverter().apply(reportName);
+      viewConverter = release.viewConverterFor().apply(reportName);
     } catch (RuntimeException e) {
       return succeededFuture(BY_PROVIDER.serverError().apply(e.getMessage()));
     }
@@ -230,11 +233,11 @@ public class ReportExportHelper {
                     row ->
                         viewConverter.apply(
                             release.parser().apply(toCounterReport(row).getReport())),
-                    release.merger()))
+                    release.mergeReports()))
         .compose(
-            merged ->
+            mergedReport ->
                 vertxContext.executeBlocking(
-                    () -> render(toCsv(release, merged), format, BY_PROVIDER)))
+                    () -> toResponse(writeCsv(release, mergedReport), format, BY_PROVIDER)))
         .recover(t -> succeededFuture(BY_PROVIDER.serverError().apply(t.getMessage())));
   }
 
@@ -242,12 +245,12 @@ public class ReportExportHelper {
     return row.getJsonObject(0).mapTo(CounterReport.class);
   }
 
-  private static <T> String toCsv(ReportExportRelease<T> release, T report) throws Exception {
+  private static <T> String writeCsv(ReportExportRelease<T> release, T report) throws Exception {
     String csv = release.csvWriter().apply(report);
-    return release.stamped() ? replaceCreated(replaceCreatedBy(csv)) : csv;
+    return release.overwritesCreatedHeaders() ? replaceCreated(replaceCreatedBy(csv)) : csv;
   }
 
-  private static Response render(String csv, String format, ExportResponses responses) {
+  private static Response toResponse(String csv, String format, ExportResponses responses) {
     if (!"xlsx".equals(format)) {
       return responses.csv().apply(csv);
     }
