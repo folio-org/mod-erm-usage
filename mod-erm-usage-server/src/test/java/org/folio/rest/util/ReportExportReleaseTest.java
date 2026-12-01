@@ -91,14 +91,9 @@ class ReportExportReleaseTest {
         .hasMessage("No enum constant org.olf.erm.usage.counter51.ReportType." + reportName);
   }
 
-  /**
-   * {@code Counter5Utils.fromJSON} catches its own {@code Counter5UtilsException} and returns
-   * {@code null} for an unknown report type, so the export by id answers 500 {@code No csv mapper
-   * available}.
-   */
   @Test
-  void testThatR5StoredReportOfUnknownTypeYieldsNoCsv() throws Exception {
+  void testThatR5ReportOfUnknownTypeParsesToNull() throws Exception {
     Object reportData = Map.of("Report_Header", Map.of("Report_ID", "XYZ"));
-    assertThat(ReportExportRelease.R5.storedReportToCsv(reportData)).isNull();
+    assertThat(ReportExportRelease.R5.parse(reportData)).isNull();
   }
 }

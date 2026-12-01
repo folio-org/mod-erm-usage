@@ -26,6 +26,7 @@ import javax.ws.rs.core.Response;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter50.Counter5Utils;
 
 @RunWith(VertxUnitRunner.class)
@@ -129,8 +130,41 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
+  public void testCounter5StandardViewNameIsMatchedCaseInsensitively(TestContext context) {
+    exportCsv(counter5RowStream(), "tr_j1", "5")
+        .onComplete(
+            context.asyncAssertSuccess(csv -> assertThat(csv.lines()).contains("Report_ID,TR_J1")));
+  }
+
+  @Test
+  public void testCounter5UnsupportedReportNameIsNotConverted(TestContext context) {
+    exportCsv(counter5RowStream(), "XYZ", "5")
+        .onComplete(
+            context.asyncAssertSuccess(csv -> assertThat(csv.lines()).contains("Report_ID,TR")));
+  }
+
+  @Test
+  public void testCounter4ReportWithoutCsvMapperAnswersNullCsv(TestContext context) {
+    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "csv")
+        .onComplete(
+            context.asyncAssertSuccess(
+                response -> {
+                  assertThat(response.getStatus()).isEqualTo(200);
+                  assertThat(response.getEntity()).isNull();
+                }));
+  }
+
+  @Test
+  public void testCounter4ReportWithoutCsvMapperFailsAsXlsx(TestContext context) {
+    String expected = catchThrowable(() -> ExcelUtil.fromCSV(null)).getMessage();
+
+    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "xlsx")
+        .onComplete(context.asyncAssertSuccess(response -> assertServerError(response, expected)));
+  }
+
+  @Test
   public void testEmptyRowStreamFails(TestContext context) {
-    export(new RowStreamStub(List.of()), "TR", "5")
+    export(new RowStreamStub(List.of()), "TR", "5", "csv")
         .onComplete(
             context.asyncAssertSuccess(
                 response -> assertServerError(response, "Merged report is null")));
@@ -145,7 +179,7 @@ public class ReportExportHelperMultipleMonthsTest {
                 new JsonbRow(new JsonObject().put("report", INVALID_REPORT)),
                 row("63-d71-R5-TR-2022-02.json")));
 
-    export(rowStream, "TR", "5")
+    export(rowStream, "TR", "5", "csv")
         .compose(response -> rowStream.ended.future().map(response))
         .onComplete(
             context.asyncAssertSuccess(
@@ -164,22 +198,23 @@ public class ReportExportHelperMultipleMonthsTest {
     RowStreamStub rowStream = counter5RowStream();
     rowStream.failure = exception;
 
-    export(rowStream, "TR", "5")
+    export(rowStream, "TR", "5", "csv")
         .onComplete(
             context.asyncAssertSuccess(response -> assertServerError(response, "stream failed")));
   }
 
-  private Future<Response> export(RowStream<Row> rowStream, String reportName, String version) {
+  private Future<Response> export(
+      RowStream<Row> rowStream, String reportName, String version, String format) {
     return createExportMultipleMonthsResponse(
         rule.vertx().getOrCreateContext(),
         reportName,
         version,
-        "csv",
+        format,
         () -> Future.succeededFuture(rowStream));
   }
 
   private Future<String> exportCsv(RowStream<Row> rowStream, String reportName, String version) {
-    return export(rowStream, reportName, version)
+    return export(rowStream, reportName, version, "csv")
         .map(
             response -> {
               assertThat(response.getStatus()).isEqualTo(200);
@@ -198,6 +233,11 @@ public class ReportExportHelperMultipleMonthsTest {
             "Report_ID," + reportId,
             "Reporting_Period,Begin_Date=2022-01-01; End_Date=2022-03-31",
             row);
+  }
+
+  private static RowStreamStub counter4ReportWithoutCsvMapper() {
+    JsonObject jsonb = new JsonObject().put("release", "4").put("report", new JsonObject());
+    return new RowStreamStub(List.of(new JsonbRow(jsonb)));
   }
 
   private static RowStreamStub counter5RowStream() {

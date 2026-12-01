@@ -1,32 +1,50 @@
 package org.folio.rest.util;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.folio.rest.util.ClockProvider.FIXED_CLOCK_STRING;
 import static org.folio.rest.util.ReportExportHelper.CREATED_BY_SUFFIX;
+import static org.folio.rest.util.ReportExportHelper.NO_CSV_MAPPER_AVAILABLE;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_COUNTER_VERSION_MSG;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_FORMAT_MSG;
 import static org.folio.rest.util.ReportExportHelper.createDownloadResponseByReportVersion;
 import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
+import static org.folio.rest.util.ReportExportHelper.createExportResponse;
 import static org.folio.rest.util.ReportExportHelper.replaceCreated;
 import static org.folio.rest.util.ReportExportHelper.replaceCreatedBy;
 
 import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.core.json.Json;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowStream;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.model.Report;
 import org.junit.AfterClass;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.olf.erm.usage.counter41.Counter4Utils;
+import org.olf.erm.usage.counter50.Counter5Utils;
 
 public class ReportExportHelperTest {
 
+  private static Vertx vertx;
+
+  @BeforeClass
+  public static void beforeClass() {
+    vertx = Vertx.vertx();
+  }
+
   @AfterClass
-  public static void afterClass() {
+  public static void afterClass() throws Exception {
     ClockProvider.resetClock();
+    vertx.close().toCompletionStage().toCompletableFuture().get(5, SECONDS);
   }
 
   @Test
@@ -112,6 +130,50 @@ public class ReportExportHelperTest {
         createExportMultipleMonthsResponse(null, "XYZ", "5.1", "xlsx", noRowStream),
         500,
         "No enum constant org.olf.erm.usage.counter51.ReportType.XYZ");
+  }
+
+  @Test
+  public void testThatR5ReportOfUnknownTypeByIdHasNoCsvMapper() throws Exception {
+    Report report =
+        new Report().withAdditionalProperty("Report_Header", Map.of("Report_ID", "XYZ"));
+
+    for (String format : List.of("csv", "xlsx")) {
+      assertResponse(exportById("5", report, format), 500, NO_CSV_MAPPER_AVAILABLE);
+    }
+  }
+
+  @Test
+  public void testThatInvalidR5ReportByIdAnswersTheUnwrappedParseError() throws Exception {
+    Report report = Json.decodeValue("{\"abc\":\"123\"}", Report.class);
+    String expected =
+        catchThrowable(() -> Counter5Utils.fromJSON(Json.encode(report))).getMessage();
+
+    Response response = exportById("5", report, "csv");
+
+    assertThat(response.getStatus()).isEqualTo(500);
+    assertThat(response.getEntity()).isEqualTo(expected);
+    assertThat(expected).doesNotStartWith("java.lang.");
+  }
+
+  @Test
+  public void testThatR4ReportWithoutCsvMapperByIdHasNoCsvMapper() throws Exception {
+    for (String format : List.of("csv", "xlsx")) {
+      assertResponse(exportById("4", new Report(), format), 500, NO_CSV_MAPPER_AVAILABLE);
+    }
+  }
+
+  private static Response exportById(String release, Report report, String format)
+      throws Exception {
+    CounterReport counterReport = new CounterReport().withRelease(release).withReport(report);
+    return createExportResponse(vertx.getOrCreateContext(), counterReport, format)
+        .toCompletionStage()
+        .toCompletableFuture()
+        .get(5, SECONDS);
+  }
+
+  private static void assertResponse(Response response, int status, String body) {
+    assertThat(response.getStatus()).isEqualTo(status);
+    assertThat(response.getEntity()).isEqualTo(body);
   }
 
   private static void assertResponse(Future<Response> future, int status, String body) {
