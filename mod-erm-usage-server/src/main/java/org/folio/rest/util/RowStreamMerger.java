@@ -5,6 +5,8 @@ import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.sqlclient.RowStream;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
 
 /**
  * Merges the rows of a {@link RowStream} into a single report.
@@ -37,8 +39,8 @@ final class RowStreamMerger {
   static <R, T> Future<T> merge(
       Context vertxContext,
       RowStream<R> rowStream,
-      ThrowingFunction<R, T> mapper,
-      ThrowingBinaryOperator<T> mergeReports) {
+      Function<R, T> mapper,
+      BinaryOperator<T> mergeReports) {
     Promise<T> promise = Promise.promise();
     AtomicReference<T> accumulated = new AtomicReference<>();
 

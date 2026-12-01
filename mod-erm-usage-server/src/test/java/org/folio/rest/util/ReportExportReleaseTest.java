@@ -3,7 +3,6 @@ package org.folio.rest.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,11 +30,11 @@ class ReportExportReleaseTest {
   @NullSource
   @ValueSource(strings = {"3", "5.0", "51", ""})
   void testFromVersionWithUnsupportedVersion(String version) {
-    assertThat(ReportExportRelease.fromVersion(version)).isEqualTo(Optional.empty());
+    assertThat(ReportExportRelease.fromVersion(version)).isEmpty();
   }
 
   @Test
-  void testThatR5ReportOfUnknownTypeParsesToNull() throws Exception {
+  void testThatR5ReportOfUnknownTypeParsesToNull() {
     Object reportData = Map.of("Report_Header", Map.of("Report_ID", "XYZ"));
     assertThat(ReportExportRelease.R5.parser().apply(reportData)).isNull();
   }

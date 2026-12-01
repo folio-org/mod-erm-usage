@@ -169,7 +169,7 @@ public class ReportExportHelper {
     try {
       T report = release.parser().apply(reportData);
       csv = report == null ? null : writeCsv(release, report);
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
       return BY_ID.serverError().apply(e.getMessage());
     }
 
@@ -245,7 +245,7 @@ public class ReportExportHelper {
     return row.getJsonObject(0).mapTo(CounterReport.class);
   }
 
-  private static <T> String writeCsv(ReportExportRelease<T> release, T report) throws Exception {
+  private static <T> String writeCsv(ReportExportRelease<T> release, T report) {
     String csv = release.csvWriter().apply(report);
     return release.overwritesCreatedHeaders() ? replaceCreated(replaceCreatedBy(csv)) : csv;
   }

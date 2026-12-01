@@ -5,6 +5,8 @@ import io.vertx.core.json.Json;
 import java.io.StringWriter;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.niso.schemas.counter.Report;
@@ -29,10 +31,10 @@ import org.olf.erm.usage.counter51.ReportType;
  */
 record ReportExportRelease<T>(
     ReportReleaseVersion version,
-    ThrowingFunction<Object, T> parser,
+    Function<Object, T> parser,
     Function<String, UnaryOperator<T>> viewConverterFor,
-    ThrowingBinaryOperator<T> mergeReports,
-    ThrowingFunction<T, String> csvWriter,
+    BinaryOperator<T> mergeReports,
+    Function<T, String> csvWriter,
     boolean overwritesCreatedHeaders) {
 
   private static final List<String> R5_SUPPORTED_VIEWS =
@@ -43,16 +45,16 @@ record ReportExportRelease<T>(
           ReportReleaseVersion.R4,
           reportData -> Counter4Utils.fromJSON(Json.encode(reportData)),
           reportName -> UnaryOperator.identity(),
-          Counter4Utils::merge,
+          (accumulated, next) -> unchecked(() -> Counter4Utils.merge(accumulated, next)),
           Counter4Utils::toCSV,
           false);
 
   static final ReportExportRelease<Object> R5 =
       new ReportExportRelease<>(
           ReportReleaseVersion.R5,
-          reportData -> Counter5Utils.fromJSON(Json.encode(reportData)),
+          reportData -> unchecked(() -> Counter5Utils.fromJSON(Json.encode(reportData))),
           ReportExportRelease::r5ViewConverter,
-          (accumulated, next) -> Counter5Utils.merge(List.of(accumulated, next)),
+          (accumulated, next) -> unchecked(() -> Counter5Utils.merge(List.of(accumulated, next))),
           Counter5Utils::toCSV,
           true);
 
@@ -62,11 +64,13 @@ record ReportExportRelease<T>(
           reportData -> Counter51Utils.getDefaultObjectMapper().valueToTree(reportData),
           ReportExportRelease::r51ViewConverter,
           (accumulated, next) -> Counter51Utils.mergeReports(List.of(accumulated, next)),
-          report -> {
-            StringWriter stringWriter = new StringWriter();
-            Counter51Utils.writeReportAsCsv(report, stringWriter);
-            return stringWriter.toString();
-          },
+          report ->
+              unchecked(
+                  () -> {
+                    StringWriter stringWriter = new StringWriter();
+                    Counter51Utils.writeReportAsCsv(report, stringWriter);
+                    return stringWriter.toString();
+                  }),
           true);
 
   private static final List<ReportExportRelease<?>> ALL = List.of(R4, R5, R51);
@@ -75,6 +79,16 @@ record ReportExportRelease<T>(
     return ALL.stream()
         .filter(release -> release.version().getVersion().equals(releaseVersion))
         .findFirst();
+  }
+
+  private static <V> V unchecked(Callable<V> libraryCall) {
+    try {
+      return libraryCall.call();
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new ReportExportException(e);
+    }
   }
 
   @SuppressWarnings({"rawtypes", "unchecked"})
@@ -94,5 +108,13 @@ record ReportExportRelease<T>(
       return UnaryOperator.identity();
     }
     return report -> Counter51Utils.convertReport(report, reportType);
+  }
+
+  /** A checked exception of a COUNTER library; its message is the cause's message. */
+  static final class ReportExportException extends RuntimeException {
+
+    ReportExportException(Exception cause) {
+      super(cause.getMessage(), cause);
+    }
   }
 }

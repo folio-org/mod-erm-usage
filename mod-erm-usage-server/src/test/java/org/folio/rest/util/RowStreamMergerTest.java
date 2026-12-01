@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,7 +31,7 @@ class RowStreamMergerTest {
   }
 
   /** Merges by concatenation, so the result shows which rows were merged and in which order. */
-  private Future<String> merge(FakeRowStream rowStream, ThrowingFunction<String, String> mapper) {
+  private Future<String> merge(FakeRowStream rowStream, Function<String, String> mapper) {
     Promise<String> promise = Promise.promise();
     context.runOnContext(
         v -> {

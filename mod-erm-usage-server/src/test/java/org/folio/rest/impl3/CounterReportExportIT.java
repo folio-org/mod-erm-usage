@@ -14,6 +14,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.startsWith;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.net.HttpHeaders;
 import com.google.common.net.MediaType;
 import io.restassured.response.Response;
@@ -183,7 +184,7 @@ class CounterReportExportIT {
 
   /** Normalizes line endings and drops trailing newlines. */
   private static String normalize(String csv) {
-    return csv.replace("\r\n", "\n").replace("\r", "\n").replaceAll("\n+$", "");
+    return CharMatcher.is('\n').trimTrailingFrom(csv.replace("\r\n", "\n").replace("\r", "\n"));
   }
 
   /**
