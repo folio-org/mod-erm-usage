@@ -57,6 +57,18 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
+  public void testCounter4ReportsIgnoreTheReportName(TestContext context) {
+    String month = "d5-d32-R4-JR1-2019-01.json";
+
+    exportCsv(rowStream(month), "JR1", "4")
+        .compose(
+            masterCsv ->
+                exportCsv(rowStream(month), "TR_J1", "4").map(csv -> List.of(masterCsv, csv)))
+        .onComplete(
+            context.asyncAssertSuccess(csvs -> assertThat(csvs.get(1)).isEqualTo(csvs.get(0))));
+  }
+
+  @Test
   public void testCounter5ReportsAreMerged(TestContext context) {
     exportCsv(counter5RowStream(), "TR", "5")
         .onComplete(

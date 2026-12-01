@@ -138,27 +138,27 @@ public class ReportExportHelperTest {
         new Report().withAdditionalProperty("Report_Header", Map.of("Report_ID", "XYZ"));
 
     for (String format : List.of("csv", "xlsx")) {
-      assertResponse(exportById("5", report, format), 500, NO_CSV_MAPPER_AVAILABLE);
+      assertResponse(exportById("5", report, format), 500, NO_CSV_MAPPER_AVAILABLE, format);
     }
   }
 
   @Test
-  public void testThatInvalidR5ReportByIdAnswersTheUnwrappedParseError() throws Exception {
+  public void testThatR5ReportWithoutHeaderByIdAnswersTheLibraryExceptionMessage()
+      throws Exception {
     Report report = Json.decodeValue("{\"abc\":\"123\"}", Report.class);
-    String expected =
-        catchThrowable(() -> Counter5Utils.fromJSON(Json.encode(report))).getMessage();
+    Throwable expected = catchThrowable(() -> Counter5Utils.fromJSON(Json.encode(report)));
+    assertThat(expected).isNotNull();
 
     Response response = exportById("5", report, "csv");
 
     assertThat(response.getStatus()).isEqualTo(500);
-    assertThat(response.getEntity()).isEqualTo(expected);
-    assertThat(expected).doesNotStartWith("java.lang.");
+    assertThat(response.getEntity()).isEqualTo(expected.getMessage());
   }
 
   @Test
   public void testThatR4ReportWithoutCsvMapperByIdHasNoCsvMapper() throws Exception {
     for (String format : List.of("csv", "xlsx")) {
-      assertResponse(exportById("4", new Report(), format), 500, NO_CSV_MAPPER_AVAILABLE);
+      assertResponse(exportById("4", new Report(), format), 500, NO_CSV_MAPPER_AVAILABLE, format);
     }
   }
 
@@ -171,9 +171,9 @@ public class ReportExportHelperTest {
         .get(5, SECONDS);
   }
 
-  private static void assertResponse(Response response, int status, String body) {
-    assertThat(response.getStatus()).isEqualTo(status);
-    assertThat(response.getEntity()).isEqualTo(body);
+  private static void assertResponse(Response response, int status, String body, String format) {
+    assertThat(response.getStatus()).as(format).isEqualTo(status);
+    assertThat(response.getEntity()).as(format).isEqualTo(body);
   }
 
   private static void assertResponse(Future<Response> future, int status, String body) {

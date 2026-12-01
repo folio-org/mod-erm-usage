@@ -8,22 +8,19 @@ import io.vertx.sqlclient.RowStream;
 /**
  * Merges the rows of a {@link RowStream} into a single report.
  *
- * <p>Each row is mapped and merged on a worker thread with an ordered {@code executeBlocking}, so
- * rows are processed one after another. The stream is paused while a row is processed and resumed
- * afterwards.
- *
  * <p>The stream is always read to its end, also after a row failed. RMB releases the stream's
  * database connection only when the stream ends or reports an error; {@link RowStream#close()} does
  * neither, so closing the stream early would leak the connection.
  */
-public final class RowStreamMerger {
+final class RowStreamMerger {
 
   static final String MERGED_REPORT_IS_NULL = "Merged report is null";
 
   private RowStreamMerger() {}
 
   /**
-   * Maps every row of {@code rowStream} to a report and merges the reports in stream order.
+   * Maps every row of {@code rowStream} to a report, which may be {@code null}, and merges the
+   * reports in stream order.
    *
    * <p>The returned future
    *
@@ -35,14 +32,8 @@ public final class RowStreamMerger {
    *       processed, or
    *   <li>fails with the stream error.
    * </ul>
-   *
-   * @param vertxContext context used to run the blocking mapping and merging
-   * @param rowStream stream of rows to merge
-   * @param mapper maps a row to a report, may return {@code null}
-   * @param merger merges the reports merged so far with the next report
-   * @return a future holding the merged report
    */
-  public static <R, T> Future<T> merge(
+  static <R, T> Future<T> merge(
       Context vertxContext,
       RowStream<R> rowStream,
       ThrowingFunction<R, T> mapper,
@@ -63,7 +54,7 @@ public final class RowStreamMerger {
         .handler(
             row -> {
               if (promise.future().isComplete()) {
-                return; // a row failed; drain the rest so that the stream ends
+                return;
               }
               rowStream.pause();
               vertxContext
@@ -85,16 +76,6 @@ public final class RowStreamMerger {
             });
 
     return promise.future();
-  }
-
-  @FunctionalInterface
-  public interface ThrowingFunction<T, R> {
-    R apply(T t) throws Exception;
-  }
-
-  @FunctionalInterface
-  public interface ThrowingBinaryOperator<T> {
-    T apply(T left, T right) throws Exception;
   }
 
   private static final class Accumulator<T> {

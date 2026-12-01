@@ -10,7 +10,6 @@ import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -128,12 +127,9 @@ public class ReportExportHelper {
   }
 
   /**
-   * Creates the export response for a single stored report. CSV writing and XLSX rendering run on a
-   * worker thread.
+   * Creates the export response for a single stored report.
    *
-   * @param vertxContext context used to run the blocking export
    * @param cr the stored report, {@code null} if it was not found
-   * @param format the requested format, {@code csv} or {@code xlsx}
    * @return a future holding the response; it never fails
    */
   public static Future<Response> createExportResponse(
@@ -157,14 +153,19 @@ public class ReportExportHelper {
       return GetCounterReportsExportByIdResponse.respond422WithTextPlain(NO_REPORT_DATA);
     }
 
-    Optional<ReportExportRelease> release = ReportExportRelease.fromVersion(cr.getRelease());
+    Optional<ReportExportRelease<?>> release = ReportExportRelease.fromVersion(cr.getRelease());
     if (release.isEmpty()) {
       return GetCounterReportsExportByIdResponse.respond500WithTextPlain(NO_CSV_MAPPER_AVAILABLE);
     }
+    return exportById(release.get(), cr.getReport(), format);
+  }
 
+  private static <T> Response exportById(
+      ReportExportRelease<T> release, Object reportData, String format) {
     String csv;
     try {
-      csv = stamp(release.get(), release.get().storedReportToCsv(cr.getReport()));
+      T report = release.parser().apply(reportData);
+      csv = report == null ? null : toCsv(release, report);
     } catch (Exception e) {
       return GetCounterReportsExportByIdResponse.respond500WithTextPlain(e.getMessage());
     }
@@ -182,11 +183,7 @@ public class ReportExportHelper {
    * <p>The format, the release, and the report name are validated before {@code rowStreamSupplier}
    * is called, so an invalid request opens no {@link RowStream}.
    *
-   * @param vertxContext context used to run the blocking parsing, merging, and rendering
-   * @param reportName the requested report name, a Master Report or a Standard View
-   * @param version the requested COUNTER release
-   * @param format the requested format, {@code csv} or {@code xlsx}
-   * @param rowStreamSupplier opens the stream of matching {@code counter_reports} rows
+   * @param reportName a Master Report or a Standard View; COUNTER 4 ignores it
    * @return a future holding the response; it never fails
    */
   public static Future<Response> createExportMultipleMonthsResponse(
@@ -201,17 +198,24 @@ public class ReportExportHelper {
               .respond400WithTextPlain(String.format(UNSUPPORTED_FORMAT_MSG, format)));
     }
 
-    Optional<ReportExportRelease> optionalRelease = ReportExportRelease.fromVersion(version);
-    if (optionalRelease.isEmpty()) {
+    Optional<ReportExportRelease<?>> release = ReportExportRelease.fromVersion(version);
+    if (release.isEmpty()) {
       return succeededFuture(
           GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
               .respond400WithTextPlain(String.format(UNSUPPORTED_COUNTER_VERSION_MSG, version)));
     }
-    ReportExportRelease release = optionalRelease.get();
+    return exportByProvider(release.get(), vertxContext, reportName, format, rowStreamSupplier);
+  }
 
-    UnaryOperator<Object> viewConverter;
+  private static <T> Future<Response> exportByProvider(
+      ReportExportRelease<T> release,
+      Context vertxContext,
+      String reportName,
+      String format,
+      Supplier<Future<RowStream<Row>>> rowStreamSupplier) {
+    UnaryOperator<T> viewConverter;
     try {
-      viewConverter = release.viewConverter(reportName);
+      viewConverter = release.viewConverter().apply(reportName);
     } catch (RuntimeException e) {
       return succeededFuture(BY_PROVIDER.serverError().apply(e.getMessage()));
     }
@@ -223,8 +227,10 @@ public class ReportExportHelper {
                 RowStreamMerger.merge(
                     vertxContext,
                     rowStream,
-                    row -> viewConverter.apply(release.parse(toCounterReport(row).getReport())),
-                    release::merge))
+                    row ->
+                        viewConverter.apply(
+                            release.parser().apply(toCounterReport(row).getReport())),
+                    release.merger()))
         .compose(
             merged ->
                 vertxContext.executeBlocking(
@@ -236,17 +242,9 @@ public class ReportExportHelper {
     return row.getJsonObject(0).mapTo(CounterReport.class);
   }
 
-  private static String toCsv(ReportExportRelease release, Object report) {
-    try {
-      return stamp(release, release.writeCsv(report));
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  /** Stamps {@code Created} and {@code Created_By} for releases that require it. */
-  private static String stamp(ReportExportRelease release, String csv) {
-    return release.isStamped() ? replaceCreated(replaceCreatedBy(csv)) : csv;
+  private static <T> String toCsv(ReportExportRelease<T> release, T report) throws Exception {
+    String csv = release.csvWriter().apply(report);
+    return release.stamped() ? replaceCreated(replaceCreatedBy(csv)) : csv;
   }
 
   private static Response render(String csv, String format, ExportResponses responses) {
@@ -263,7 +261,6 @@ public class ReportExportHelper {
     }
   }
 
-  /** The generated response factories of one export endpoint. */
   private record ExportResponses(
       Function<Object, Response> csv,
       Function<Object, Response> xlsx,
