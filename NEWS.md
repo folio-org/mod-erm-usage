@@ -16,6 +16,7 @@
 * [MODEUS-236](https://folio-org.atlassian.net/browse/MODEUS-236) Return `REPORTS_ALREADY_PRESENT` (400) on report upload only for existing reports; other persistence failures return `OTHER` (500)
 * [MODEUS-206](https://folio-org.atlassian.net/browse/MODEUS-206) Add `fullTextIndex` for `reportReleases` of UDPs, used by the report releases filter
 * [MODEUS-217](https://folio-org.atlassian.net/browse/MODEUS-217) Replace `RowStreamHandler` classes with a generic row stream merge in `ReportExportHelper`
+* [MODEUS-228](https://folio-org.atlassian.net/browse/MODEUS-228) Name `TestResources` entries consistently and cover the invalid XLSX report upload in `CounterReportR5UploadIT`
 * [MODEUS-193](https://folio-org.atlassian.net/browse/MODEUS-193) Refactor COUNTER report export endpoints
 
 # 5.2.0
