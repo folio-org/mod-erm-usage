@@ -100,13 +100,23 @@ class CounterReportExportIT {
 
   private static CounterReport createCounterReport(
       String reportId, String release, String reportName, String providerId, Report report) {
+    return createCounterReport(reportId, release, reportName, providerId, report, "2020-01");
+  }
+
+  private static CounterReport createCounterReport(
+      String reportId,
+      String release,
+      String reportName,
+      String providerId,
+      Report report,
+      String yearMonth) {
     return new CounterReport()
         .withId(reportId)
         .withRelease(release)
         .withReportName(reportName)
         .withDownloadTime(Date.from(Instant.now()))
         .withProviderId(providerId)
-        .withYearMonth("2020-01")
+        .withYearMonth(yearMonth)
         .withReport(report);
   }
 
@@ -523,6 +533,27 @@ class CounterReportExportIT {
                 assertThat(csv)
                     .doesNotContain(CREATED_BY_SUFFIX)
                     .doesNotContain("Created," + FIXED_CLOCK_STRING));
+  }
+
+  /**
+   * An export whose monthly reports fail to merge must release its database connection. The pool
+   * has four connections, so more failed exports than that would exhaust it if each one leaked.
+   */
+  @Test
+  void testThatFailedExportsByProviderIdReleaseTheirConnection() {
+    String providerId = UUID.randomUUID().toString();
+    for (String yearMonth : List.of("2020-01", "2020-02")) {
+      postCounterReport(
+          createCounterReport(
+              UUID.randomUUID().toString(), "5.1", "TR", providerId, INVALID_REPORT, yearMonth));
+    }
+
+    for (int i = 0; i < 6; i++) {
+      getExportByProviderId(providerId, "TR", "5.1", "2020-01", "2020-02", CSV.format)
+          .then()
+          .statusCode(500);
+    }
+    getExportByProviderId(TestData.REPORT_51_TR, CSV).then().statusCode(200);
   }
 
   enum TestData {

@@ -117,7 +117,7 @@ class RowStreamMergerTest {
   }
 
   @Test
-  void testThatMergeFailureClosesStreamBeforeFailing(VertxTestContext testContext) {
+  void testThatMergeFailureFailsAndDrainsStream(VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot merge");
     Promise<String> promise = Promise.promise();
@@ -142,13 +142,13 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          assertThat(rowStream.closed).isTrue();
-                          testContext.completeNow();
+                          assertThatStreamIsDrained(testContext, rowStream);
                         })));
   }
 
   @Test
-  void testThatProcessingFailureClosesStreamBeforeFailing(VertxTestContext testContext) {
+  void testThatProcessingFailureFailsAndDrainsStreamWithoutProcessingRemainingRows(
+      VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot parse b");
     List<String> mapped = new ArrayList<>();
@@ -167,10 +167,9 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          // the failure is reported only after close() was called
-                          assertThat(rowStream.closed).isTrue();
+                          // the remaining row "c" is read but not mapped
+                          assertThatStreamIsDrained(testContext, rowStream);
                           assertThat(mapped).containsExactly("a");
-                          testContext.completeNow();
                         })));
   }
 
@@ -190,6 +189,26 @@ class RowStreamMergerTest {
   }
 
   /**
+   * Asserts that the stream is read to its end instead of being closed, because RMB releases the
+   * connection of a stream only when it ends.
+   */
+  private static void assertThatStreamIsDrained(
+      VertxTestContext testContext, FakeRowStream rowStream) {
+    rowStream
+        .ended
+        .future()
+        .onComplete(
+            testContext.succeeding(
+                v ->
+                    testContext.verify(
+                        () -> {
+                          assertThat(rowStream.rows).isEmpty();
+                          assertThat(rowStream.closed).isFalse();
+                          testContext.completeNow();
+                        })));
+  }
+
+  /**
    * A {@link RowStream} that emits its rows on a Vert.x context, honors {@link #pause()} and {@link
    * #resume()}, and then either ends or reports {@code failure}.
    */
@@ -198,6 +217,7 @@ class RowStreamMergerTest {
     private final Context context;
     private final Deque<String> rows;
     private final Throwable failure;
+    private final Promise<Void> ended = Promise.promise();
     private Handler<String> handler;
     private Handler<Void> endHandler;
     private Handler<Throwable> exceptionHandler;
@@ -228,6 +248,7 @@ class RowStreamMergerTest {
         } else {
           exceptionHandler.handle(failure);
         }
+        ended.complete();
       }
     }
 

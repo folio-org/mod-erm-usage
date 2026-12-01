@@ -11,6 +11,10 @@ import io.vertx.sqlclient.RowStream;
  * <p>Each row is mapped and merged on a worker thread with an ordered {@code executeBlocking}, so
  * rows are processed one after another. The stream is paused while a row is processed and resumed
  * afterwards.
+ *
+ * <p>The stream is always read to its end, also after a row failed. RMB releases the stream's
+ * database connection only when the stream ends or reports an error; {@link RowStream#close()} does
+ * neither, so closing the stream early would leak the connection.
  */
 public final class RowStreamMerger {
 
@@ -27,7 +31,8 @@ public final class RowStreamMerger {
    *   <li>completes with the merged report when the stream ends,
    *   <li>fails with {@value #MERGED_REPORT_IS_NULL} if the stream ends and no row mapped to a
    *       non-null report,
-   *   <li>fails with the mapping or merge error after closing the stream, or
+   *   <li>fails with the first mapping or merge error; the remaining rows are read but not
+   *       processed, or
    *   <li>fails with the stream error.
    * </ul>
    *
@@ -48,6 +53,9 @@ public final class RowStreamMerger {
     rowStream
         .handler(
             row -> {
+              if (promise.future().isComplete()) {
+                return; // a row failed; drain the rest so that the stream ends
+              }
               rowStream.pause();
               vertxContext
                   .executeBlocking(
@@ -60,7 +68,12 @@ public final class RowStreamMerger {
                         return null;
                       })
                   .onSuccess(v -> rowStream.resume())
-                  .onFailure(t -> rowStream.close().onComplete(v -> promise.tryFail(t)));
+                  .onFailure(
+                      t -> {
+                        promise.tryFail(t);
+                        // drain instead of close(), so RMB releases the connection
+                        rowStream.resume();
+                      });
             })
         .endHandler(
             v -> {

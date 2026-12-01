@@ -543,10 +543,8 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
       Handler<AsyncResult<Response>> asyncResultHandler,
       Context vertxContext) {
 
-    VertxUtil.<CounterReport>toFuture(
-            handler ->
-                PgUtil.postgresClient(vertxContext, okapiHeaders)
-                    .getById(TABLE_NAME_COUNTER_REPORTS, id, CounterReport.class, handler))
+    PgUtil.postgresClient(vertxContext, okapiHeaders)
+        .getById(TABLE_NAME_COUNTER_REPORTS, id, CounterReport.class)
         .onSuccess(
             cr -> createExportResponse(vertxContext, cr, format).onComplete(asyncResultHandler))
         .onFailure(t -> ValidationHelper.handleError(t, asyncResultHandler));
