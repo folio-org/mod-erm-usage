@@ -1,7 +1,9 @@
 package org.folio.rest.util;
 
+import static io.vertx.core.Future.failedFuture;
 import static io.vertx.core.Future.succeededFuture;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.io.ByteStreams;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
@@ -14,6 +16,7 @@ import java.io.InputStream;
 import java.io.StringWriter;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.resource.CounterReports.GetCounterReportsDownloadByIdResponse;
@@ -26,9 +29,12 @@ import org.folio.rest.tools.utils.BinaryOutStream;
 import org.niso.schemas.counter.Report;
 import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter41.Counter4Utils;
+import org.olf.erm.usage.counter41.Counter4Utils.ReportMergeException;
 import org.olf.erm.usage.counter50.Counter5Utils;
 import org.olf.erm.usage.counter50.Counter5Utils.Counter5UtilsException;
+import org.olf.erm.usage.counter50.converter.ReportConverter;
 import org.olf.erm.usage.counter51.Counter51Utils;
+import org.olf.erm.usage.counter51.ReportType;
 
 public class ReportExportHelper {
 
@@ -181,21 +187,18 @@ public class ReportExportHelper {
     }
 
     if ("4".equals(version)) {
-      return new RowStreamHandlerR4(vertxContext)
-          .handle(rowStream)
+      return mergeRowStream(vertxContext, rowStream, counter4ReportMerger())
           .compose(report -> executeCounter4ToCsv(vertxContext, report))
           .compose(
               csv -> executeCreateExportMultipleMonthsResponseByFormat(vertxContext, format, csv));
     } else if ("5".equals(version)) {
-      return new RowStreamHandlerR5(vertxContext, reportName)
-          .handle(rowStream)
+      return mergeRowStream(vertxContext, rowStream, counter5ReportMerger(reportName))
           .compose(obj -> executeCounter5ToCsv(vertxContext, obj))
           .compose(str -> vertxContext.executeBlocking(() -> replaceCreated(replaceCreatedBy(str))))
           .compose(
               csv -> executeCreateExportMultipleMonthsResponseByFormat(vertxContext, format, csv));
     } else if ("5.1".equals(version)) {
-      return new RowStreamHandlerR51(vertxContext, reportName)
-          .handle(rowStream)
+      return mergeRowStream(vertxContext, rowStream, counter51ReportMerger(reportName))
           .compose(obj -> executeCounter51ToCsv(vertxContext, obj))
           .compose(str -> vertxContext.executeBlocking(() -> replaceCreated(replaceCreatedBy(str))))
           .compose(
@@ -211,6 +214,73 @@ public class ReportExportHelper {
                           String.format(UNSUPPORTED_COUNTER_VERSION_MSG, version))));
       return promise.future();
     }
+  }
+
+  /**
+   * Merges the reports of a {@code RowStream<Row>}, where the first column of each {@code Row}
+   * represents a {@link CounterReport}, into a single report. Rows are processed one at a time.
+   */
+  private static <T> Future<T> mergeRowStream(
+      Context vertxContext, RowStream<Row> rowStream, ReportMerger<T> reportMerger) {
+    Promise<T> promise = Promise.promise();
+    AtomicReference<T> mergedReport = new AtomicReference<>();
+
+    rowStream
+        .handler(
+            r -> {
+              rowStream.pause();
+              vertxContext
+                  .executeBlocking(
+                      () -> {
+                        CounterReport counterReport = r.getJsonObject(0).mapTo(CounterReport.class);
+                        mergedReport.set(reportMerger.merge(mergedReport.get(), counterReport));
+                        return null;
+                      })
+                  .onSuccess(h -> rowStream.resume())
+                  .onFailure(t -> rowStream.close().onComplete(v -> promise.fail(t)));
+            })
+        .endHandler(
+            v ->
+                promise.handle(
+                    mergedReport.get() == null
+                        ? failedFuture("Merged report is null")
+                        : succeededFuture(mergedReport.get())))
+        .exceptionHandler(promise::fail);
+
+    return promise.future();
+  }
+
+  private static ReportMerger<Report> counter4ReportMerger() {
+    return (mergedReport, counterReport) -> {
+      Report report = Counter4Utils.fromJSON(Json.encode(counterReport.getReport()));
+      return mergedReport == null ? report : Counter4Utils.merge(mergedReport, report);
+    };
+  }
+
+  @SuppressWarnings("unchecked")
+  private static ReportMerger<Object> counter5ReportMerger(String reportName) {
+    boolean isConvertReport = SUPPORTED_VIEWS.contains(reportName.toUpperCase());
+    return (mergedReport, counterReport) -> {
+      Object report = Counter5Utils.fromJSON(Json.encode(counterReport.getReport()));
+      if (isConvertReport) {
+        report = ReportConverter.create(reportName).convert(report);
+      }
+      return mergedReport == null ? report : Counter5Utils.merge(List.of(mergedReport, report));
+    };
+  }
+
+  private static ReportMerger<ObjectNode> counter51ReportMerger(String reportName) {
+    ReportType reportType = ReportType.valueOf(reportName);
+    return (mergedReport, counterReport) -> {
+      ObjectNode report =
+          Counter51Utils.getDefaultObjectMapper().valueToTree(counterReport.getReport());
+      if (reportType.isStandardView()) {
+        report = Counter51Utils.convertReport(report, reportType);
+      }
+      return mergedReport == null
+          ? report
+          : Counter51Utils.mergeReports(List.of(mergedReport, report));
+    };
   }
 
   private static Future<String> executeCounter5ToCsv(Context vertxContext, Object obj) {
@@ -281,6 +351,16 @@ public class ReportExportHelper {
             })
         .orElse(
             GetCounterReportsExportByIdResponse.respond500WithTextPlain(NO_CSV_MAPPER_AVAILABLE));
+  }
+
+  /**
+   * Merges the report of a {@link CounterReport} into the reports merged so far, which are {@code
+   * null} for the first row.
+   */
+  @FunctionalInterface
+  private interface ReportMerger<T> {
+    T merge(T mergedReport, CounterReport counterReport)
+        throws ReportMergeException, Counter5UtilsException;
   }
 
   private static class CounterReportAPIRuntimeException extends RuntimeException {
