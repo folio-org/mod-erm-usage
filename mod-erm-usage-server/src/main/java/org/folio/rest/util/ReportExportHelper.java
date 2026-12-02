@@ -7,13 +7,11 @@ import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.json.Json;
 import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
@@ -183,8 +181,8 @@ public class ReportExportHelper {
    * Creates the export response for the monthly reports of a provider, merged into one report and
    * optionally converted into a Standard View.
    *
-   * <p>The format, the release, and the report name are validated before {@code rowStreamSupplier}
-   * is called, so an invalid request opens no {@link RowStream}.
+   * <p>The format, the release, and the report name are validated before {@code reportRows} is run,
+   * so an invalid request does not query the database.
    *
    * @param reportName a Master Report or a Standard View; COUNTER 4 ignores it
    * @return a future holding the response; it never fails
@@ -194,7 +192,7 @@ public class ReportExportHelper {
       String reportName,
       String version,
       String format,
-      Supplier<Future<RowStream<Row>>> rowStreamSupplier) {
+      RowStreamQuery reportRows) {
     if (!SUPPORTED_FORMATS.contains(format)) {
       return succeededFuture(
           GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
@@ -207,7 +205,7 @@ public class ReportExportHelper {
           GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
               .respond400WithTextPlain(String.format(UNSUPPORTED_COUNTER_VERSION_MSG, version)));
     }
-    return exportByProvider(release.get(), vertxContext, reportName, format, rowStreamSupplier);
+    return exportByProvider(release.get(), vertxContext, reportName, format, reportRows);
   }
 
   private static <T> Future<Response> exportByProvider(
@@ -215,7 +213,7 @@ public class ReportExportHelper {
       Context vertxContext,
       String reportName,
       String format,
-      Supplier<Future<RowStream<Row>>> rowStreamSupplier) {
+      RowStreamQuery reportRows) {
     UnaryOperator<T> viewConverter;
     try {
       viewConverter = release.viewConverterFor().apply(reportName);
@@ -223,9 +221,8 @@ public class ReportExportHelper {
       return succeededFuture(BY_PROVIDER.serverError().apply(e.getMessage()));
     }
 
-    return rowStreamSupplier
-        .get()
-        .compose(
+    return reportRows
+        .consume(
             rowStream ->
                 RowStreamMerger.merge(
                     vertxContext,

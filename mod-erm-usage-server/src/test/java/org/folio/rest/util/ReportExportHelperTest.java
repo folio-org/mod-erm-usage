@@ -21,7 +21,7 @@ import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowStream;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
@@ -112,22 +112,25 @@ public class ReportExportHelperTest {
   }
 
   @Test
-  public void testThatInvalidMultipleMonthsRequestsOpenNoRowStream() {
-    Supplier<Future<RowStream<Row>>> noRowStream =
-        () -> {
-          throw new AssertionError("RowStream must not be opened");
+  public void testThatInvalidMultipleMonthsRequestsDoNotQueryTheDatabase() {
+    RowStreamQuery noQuery =
+        new RowStreamQuery() {
+          @Override
+          public <T> Future<T> consume(Function<RowStream<Row>, Future<T>> consumer) {
+            throw new AssertionError("The database must not be queried");
+          }
         };
 
     assertResponse(
-        createExportMultipleMonthsResponse(null, "TR", "5", "tsv", noRowStream),
+        createExportMultipleMonthsResponse(null, "TR", "5", "tsv", noQuery),
         400,
         UNSUPPORTED_FORMAT_MSG.formatted("tsv"));
     assertResponse(
-        createExportMultipleMonthsResponse(null, "TR", "3", "csv", noRowStream),
+        createExportMultipleMonthsResponse(null, "TR", "3", "csv", noQuery),
         400,
         UNSUPPORTED_COUNTER_VERSION_MSG.formatted("3"));
     assertResponse(
-        createExportMultipleMonthsResponse(null, "XYZ", "5.1", "xlsx", noRowStream),
+        createExportMultipleMonthsResponse(null, "XYZ", "5.1", "xlsx", noQuery),
         500,
         "No enum constant org.olf.erm.usage.counter51.ReportType.XYZ");
   }

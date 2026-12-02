@@ -543,7 +543,8 @@ class CounterReportExportIT {
    * has four connections, so more failed exports than that would exhaust it if each one leaked; a
    * leaking export then waits 30 s for a connection and answers with a different 500 body.
    *
-   * <p>The merge fails on the second of three months, so the third row is read after the failure.
+   * <p>The merge fails on the second of three months, so the export fails before the third row is
+   * read.
    */
   @Test
   @Timeout(value = 20, unit = TimeUnit.SECONDS)

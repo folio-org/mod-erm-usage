@@ -8,13 +8,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 
-/**
- * Merges the rows of a {@link RowStream} into a single report.
- *
- * <p>The stream is always read to its end, also after a row failed. RMB releases the stream's
- * database connection only when the stream ends or reports an error; {@link RowStream#close()} does
- * neither, so closing the stream early would leak the connection.
- */
+/** Merges the rows of a {@link RowStream} into a single report. */
 final class RowStreamMerger {
 
   static final String MERGED_REPORT_IS_NULL = "Merged report is null";
@@ -31,8 +25,8 @@ final class RowStreamMerger {
    *   <li>completes with the merged report when the stream ends,
    *   <li>fails with {@value #MERGED_REPORT_IS_NULL} if the stream ends and no row mapped to a
    *       non-null report,
-   *   <li>fails with the first mapping or merge error; the remaining rows are read but not
-   *       processed, or
+   *   <li>fails with the first mapping or merge error; the stream stays paused and the remaining
+   *       rows are not read, or
    *   <li>fails with the stream error.
    * </ul>
    */
@@ -56,9 +50,6 @@ final class RowStreamMerger {
         .exceptionHandler(promise::tryFail)
         .handler(
             row -> {
-              if (promise.future().isComplete()) {
-                return;
-              }
               rowStream.pause();
               vertxContext
                   .executeBlocking(
@@ -69,11 +60,7 @@ final class RowStreamMerger {
                         return null;
                       })
                   .onSuccess(v -> rowStream.resume())
-                  .onFailure(
-                      t -> {
-                        promise.tryFail(t);
-                        rowStream.resume();
-                      });
+                  .onFailure(promise::tryFail);
             });
 
     return promise.future();

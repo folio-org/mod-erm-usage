@@ -115,7 +115,7 @@ class RowStreamMergerTest {
   }
 
   @Test
-  void testThatMergeFailureFailsAndDrainsStream(VertxTestContext testContext) {
+  void testThatMergeFailureFailsAndStopsReading(VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot merge");
     Promise<String> promise = Promise.promise();
@@ -140,13 +140,12 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          assertThatStreamIsDrained(testContext, rowStream, () -> {});
+                          assertThatStreamStopsBefore(testContext, rowStream, "c", () -> {});
                         })));
   }
 
   @Test
-  void testThatProcessingFailureFailsAndDrainsStreamWithoutProcessingRemainingRows(
-      VertxTestContext testContext) {
+  void testThatProcessingFailureFailsAndStopsReading(VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot parse b");
     List<String> mapped = new ArrayList<>();
@@ -165,9 +164,10 @@ class RowStreamMergerTest {
                     testContext.verify(
                         () -> {
                           assertThat(t).isSameAs(failure);
-                          assertThatStreamIsDrained(
+                          assertThatStreamStopsBefore(
                               testContext,
                               rowStream,
+                              "c",
                               () -> assertThat(mapped).containsExactly("a"));
                         })));
   }
@@ -188,23 +188,22 @@ class RowStreamMergerTest {
   }
 
   /**
-   * Asserts that the stream is read to its end instead of being closed, because RMB releases the
-   * connection of a stream only when it ends. {@code afterDrain} runs once the stream has ended, so
-   * it sees every row the merger processed.
+   * Asserts that the stream is left paused with {@code nextRow} unread, and not closed, because
+   * closing it is up to the owner of the stream. The assertions run after the events already queued
+   * on the context, so a {@code resume()} after the failure would have delivered more rows by then.
    */
-  private static void assertThatStreamIsDrained(
-      VertxTestContext testContext, FakeRowStream rowStream, Runnable afterDrain) {
-    rowStream
-        .ended
-        .future()
-        .onComplete(
-            testContext.succeeding(
-                v ->
+  private void assertThatStreamStopsBefore(
+      VertxTestContext testContext, FakeRowStream rowStream, String nextRow, Runnable more) {
+    context.runOnContext(
+        v ->
+            context.runOnContext(
+                w ->
                     testContext.verify(
                         () -> {
-                          assertThat(rowStream.rows).isEmpty();
+                          assertThat(rowStream.paused).isTrue();
+                          assertThat(rowStream.rows).containsExactly(nextRow);
                           assertThat(rowStream.closed).isFalse();
-                          afterDrain.run();
+                          more.run();
                           testContext.completeNow();
                         })));
   }
@@ -218,7 +217,6 @@ class RowStreamMergerTest {
     private final Context context;
     private final Deque<String> rows;
     private final Throwable failure;
-    private final Promise<Void> ended = Promise.promise();
     private Handler<String> handler;
     private Handler<Void> endHandler;
     private Handler<Throwable> exceptionHandler;
@@ -247,7 +245,6 @@ class RowStreamMergerTest {
         } else {
           exceptionHandler.handle(failure);
         }
-        ended.complete();
       }
     }
 

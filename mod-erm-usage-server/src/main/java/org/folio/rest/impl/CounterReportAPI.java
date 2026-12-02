@@ -13,14 +13,10 @@ import static org.folio.rest.util.ReportUploadErrorCode.UNSUPPORTED_FILE_FORMAT;
 
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Context;
-import io.vertx.core.Future;
 import io.vertx.core.Handler;
-import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerFileUpload;
 import io.vertx.ext.web.RoutingContext;
-import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowStream;
 import io.vertx.sqlclient.Tuple;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -53,6 +49,7 @@ import org.folio.rest.persist.PgUtil;
 import org.folio.rest.persist.cql.CQLWrapper;
 import org.folio.rest.tools.utils.ValidationHelper;
 import org.folio.rest.util.PgHelper;
+import org.folio.rest.util.ReadOnlyRowStreamQuery;
 import org.folio.rest.util.ReportFileFormat;
 import org.folio.rest.util.ReportUploadErrorCode;
 import org.folio.rest.util.ReportUploadErrorFactory;
@@ -566,30 +563,14 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
           Context vertxContext) {
 
     CQLWrapper cql = createGetMultipleReportsCQL(id, name, aversion, begin, end);
+    String sql =
+        "SELECT " + DEFAULT_JSONB_FIELD_NAME + " FROM " + TABLE_NAME_COUNTER_REPORTS + " " + cql;
     createExportMultipleMonthsResponse(
             vertxContext,
             name,
             aversion,
             format,
-            () -> selectReportRowStream(cql, okapiHeaders, vertxContext))
+            new ReadOnlyRowStreamQuery(PgUtil.postgresClient(vertxContext, okapiHeaders), sql))
         .onComplete(asyncResultHandler);
-  }
-
-  private static Future<RowStream<Row>> selectReportRowStream(
-      CQLWrapper cql, Map<String, String> okapiHeaders, Context vertxContext) {
-    Promise<RowStream<Row>> rowStreamPromise = Promise.promise();
-    PgUtil.postgresClient(vertxContext, okapiHeaders)
-        .selectReadStream(
-            "SELECT "
-                + DEFAULT_JSONB_FIELD_NAME
-                + " FROM "
-                + TABLE_NAME_COUNTER_REPORTS
-                + " "
-                + cql,
-            Tuple.tuple(),
-            1,
-            rowStreamPromise::complete)
-        .onFailure(rowStreamPromise::tryFail);
-    return rowStreamPromise.future();
   }
 }
