@@ -17,6 +17,7 @@
 * [MODEUS-206](https://folio-org.atlassian.net/browse/MODEUS-206) Add `fullTextIndex` for `reportReleases` of UDPs, used by the report releases filter
 * [MODEUS-217](https://folio-org.atlassian.net/browse/MODEUS-217) Replace `RowStreamHandler` classes with a generic row stream merge in `ReportExportHelper`
 * [MODEUS-228](https://folio-org.atlassian.net/browse/MODEUS-228) Name `TestResources` entries consistently and cover the invalid XLSX report upload in `CounterReportR5UploadIT`
+* [MODEUS-193](https://folio-org.atlassian.net/browse/MODEUS-193) Refactor COUNTER report export endpoints
 
 # 5.2.0
 * [MODEUS-204](https://folio-org.atlassian.net/browse/MODEUS-204) Add `status` field to UDP schema

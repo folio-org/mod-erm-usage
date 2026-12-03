@@ -3,7 +3,7 @@ package org.folio.rest.util;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
-import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponseByReportVersion;
+import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
 
 import com.google.common.io.Resources;
 import io.vertx.core.Context;
@@ -11,6 +11,7 @@ import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
+import io.vertx.ext.unit.Async;
 import io.vertx.ext.unit.TestContext;
 import io.vertx.ext.unit.junit.RunTestOnContext;
 import io.vertx.ext.unit.junit.VertxUnitRunner;
@@ -20,10 +21,13 @@ import io.vertx.sqlclient.Tuple;
 import java.io.IOException;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Stream;
+import javax.ws.rs.core.Response;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter50.Counter5Utils;
 
 @RunWith(VertxUnitRunner.class)
@@ -51,6 +55,18 @@ public class ReportExportHelperMultipleMonthsTest {
                             "International Journal of Internet of Things and Cyber-Assurance",
                             "Progress in Industrial Ecology, an International Journal",
                             "International Journal of Comparative Management")));
+  }
+
+  @Test
+  public void testCounter4ReportsIgnoreTheReportName(TestContext context) {
+    String month = "d5-d32-R4-JR1-2019-01.json";
+
+    exportCsv(rowStream(month), "JR1", "4")
+        .compose(
+            masterCsv ->
+                exportCsv(rowStream(month), "TR_J1", "4").map(csv -> List.of(masterCsv, csv)))
+        .onComplete(
+            context.asyncAssertSuccess(csvs -> assertThat(csvs.get(1)).isEqualTo(csvs.get(0))));
   }
 
   @Test
@@ -127,14 +143,48 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testEmptyRowStreamFails(TestContext context) {
-    exportCsv(new RowStreamStub(List.of()), "TR", "5")
+  public void testCounter5StandardViewNameIsMatchedCaseInsensitively(TestContext context) {
+    exportCsv(counter5RowStream(), "tr_j1", "5")
         .onComplete(
-            context.asyncAssertFailure(t -> assertThat(t).hasMessage("Merged report is null")));
+            context.asyncAssertSuccess(csv -> assertThat(csv.lines()).contains("Report_ID,TR_J1")));
   }
 
   @Test
-  public void testConversionFailureClosesRowStream(TestContext context) {
+  public void testCounter5UnsupportedReportNameIsNotConverted(TestContext context) {
+    exportCsv(counter5RowStream(), "XYZ", "5")
+        .onComplete(
+            context.asyncAssertSuccess(csv -> assertThat(csv.lines()).contains("Report_ID,TR")));
+  }
+
+  @Test
+  public void testCounter4ReportWithoutCsvMapperAnswers200WithNullBody(TestContext context) {
+    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "csv")
+        .onComplete(
+            context.asyncAssertSuccess(
+                response -> {
+                  assertThat(response.getStatus()).isEqualTo(200);
+                  assertThat(response.getEntity()).isNull();
+                }));
+  }
+
+  @Test
+  public void testCounter4ReportWithoutCsvMapperAnswers500AsXlsx(TestContext context) {
+    String expected = catchThrowable(() -> ExcelUtil.fromCSV(null)).getMessage();
+
+    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "xlsx")
+        .onComplete(context.asyncAssertSuccess(response -> assertServerError(response, expected)));
+  }
+
+  @Test
+  public void testEmptyRowStreamFails(TestContext context) {
+    export(new RowStreamStub(List.of()), "TR", "5", "csv")
+        .onComplete(
+            context.asyncAssertSuccess(
+                response -> assertServerError(response, "Merged report is null")));
+  }
+
+  @Test
+  public void testConversionFailureFailsWithoutReadingRemainingRows(TestContext context) {
     RowStreamStub rowStream =
         new RowStreamStub(
             List.of(
@@ -142,15 +192,27 @@ public class ReportExportHelperMultipleMonthsTest {
                 new JsonbRow(new JsonObject().put("report", INVALID_REPORT)),
                 row("63-d71-R5-TR-2022-02.json")));
 
-    exportCsv(rowStream, "TR", "5")
+    Async stoppedReading = context.async();
+    export(rowStream, "TR", "5", "csv")
         .onComplete(
-            context.asyncAssertFailure(
-                t -> {
+            context.asyncAssertSuccess(
+                response -> {
                   Throwable expected =
                       catchThrowable(() -> Counter5Utils.fromJSON(INVALID_REPORT.encode()));
-                  assertThat(t).isInstanceOf(expected.getClass()).hasMessage(expected.getMessage());
-                  assertThat(rowStream.closed).isTrue();
-                  assertThat(rowStream.deliveredRows).isEqualTo(2);
+                  assertServerError(response, expected.getMessage());
+                  // a resume() after the failure would deliver the third row in a queued event
+                  Context vertxContext = Vertx.currentContext();
+                  vertxContext.runOnContext(
+                      v ->
+                          vertxContext.runOnContext(
+                              w -> {
+                                context.verify(
+                                    x -> {
+                                      assertThat(rowStream.paused).isTrue();
+                                      assertThat(rowStream.deliveredRows).isEqualTo(2);
+                                    });
+                                stoppedReading.complete();
+                              }));
                 }));
   }
 
@@ -160,14 +222,36 @@ public class ReportExportHelperMultipleMonthsTest {
     RowStreamStub rowStream = counter5RowStream();
     rowStream.failure = exception;
 
-    exportCsv(rowStream, "TR", "5")
-        .onComplete(context.asyncAssertFailure(t -> assertThat(t).isSameAs(exception)));
+    export(rowStream, "TR", "5", "csv")
+        .onComplete(
+            context.asyncAssertSuccess(response -> assertServerError(response, "stream failed")));
+  }
+
+  private Future<Response> export(
+      RowStream<Row> rowStream, String reportName, String version, String format) {
+    RowStreamQuery query =
+        new RowStreamQuery() {
+          @Override
+          public <T> Future<T> consume(Function<RowStream<Row>, Future<T>> consumer) {
+            return consumer.apply(rowStream);
+          }
+        };
+    return createExportMultipleMonthsResponse(
+        rule.vertx().getOrCreateContext(), reportName, version, format, query);
   }
 
   private Future<String> exportCsv(RowStream<Row> rowStream, String reportName, String version) {
-    return createExportMultipleMonthsResponseByReportVersion(
-            rule.vertx().getOrCreateContext(), rowStream, reportName, "csv", version)
-        .map(response -> (String) response.getEntity());
+    return export(rowStream, reportName, version, "csv")
+        .map(
+            response -> {
+              assertThat(response.getStatus()).isEqualTo(200);
+              return (String) response.getEntity();
+            });
+  }
+
+  private static void assertServerError(Response response, String message) {
+    assertThat(response.getStatus()).isEqualTo(500);
+    assertThat(response.getEntity()).isEqualTo(message);
   }
 
   private static void assertMergedFirstQuarter2022(String csv, String reportId, String row) {
@@ -176,6 +260,11 @@ public class ReportExportHelperMultipleMonthsTest {
             "Report_ID," + reportId,
             "Reporting_Period,Begin_Date=2022-01-01; End_Date=2022-03-31",
             row);
+  }
+
+  private static RowStreamStub counter4ReportWithoutCsvMapper() {
+    JsonObject jsonb = new JsonObject().put("release", "4").put("report", new JsonObject());
+    return new RowStreamStub(List.of(new JsonbRow(jsonb)));
   }
 
   private static RowStreamStub counter5RowStream() {
@@ -245,8 +334,8 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   /**
-   * Delivers its rows on the current context until it is paused or closed, like a database row
-   * stream, then ends or fails with {@link #failure}.
+   * Delivers its rows on the current context until it is paused, like a database row stream, then
+   * ends or fails with {@link #failure}.
    */
   private static class RowStreamStub implements RowStream<Row> {
 
@@ -257,7 +346,6 @@ public class ReportExportHelperMultipleMonthsTest {
     private Handler<Throwable> exceptionHandler;
     private Throwable failure;
     private boolean paused;
-    private boolean closed;
     private int deliveredRows;
 
     RowStreamStub(List<Row> rows) {
@@ -304,16 +392,15 @@ public class ReportExportHelperMultipleMonthsTest {
 
     @Override
     public Future<Void> close() {
-      closed = true;
       return Future.succeededFuture();
     }
 
     private void deliver() {
-      while (!paused && !closed && rows.hasNext()) {
+      while (!paused && rows.hasNext()) {
         deliveredRows++;
         handler.handle(rows.next());
       }
-      if (paused || closed) {
+      if (paused) {
         return;
       }
       if (failure == null) {

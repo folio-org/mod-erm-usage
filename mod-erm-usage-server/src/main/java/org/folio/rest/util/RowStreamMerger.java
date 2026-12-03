@@ -1,0 +1,68 @@
+package org.folio.rest.util;
+
+import io.vertx.core.Context;
+import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.sqlclient.RowStream;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
+
+/** Merges the rows of a {@link RowStream} into a single report. */
+final class RowStreamMerger {
+
+  static final String MERGED_REPORT_IS_NULL = "Merged report is null";
+
+  private RowStreamMerger() {}
+
+  /**
+   * Maps every row of {@code rowStream} to a report, which may be {@code null}, and merges the
+   * reports in stream order.
+   *
+   * <p>The returned future
+   *
+   * <ul>
+   *   <li>completes with the merged report when the stream ends,
+   *   <li>fails with {@value #MERGED_REPORT_IS_NULL} if the stream ends and no row mapped to a
+   *       non-null report,
+   *   <li>fails with the first mapping or merge error; the stream stays paused and the remaining
+   *       rows are not read, or
+   *   <li>fails with the stream error.
+   * </ul>
+   */
+  static <R, T> Future<T> merge(
+      Context vertxContext,
+      RowStream<R> rowStream,
+      Function<R, T> mapper,
+      BinaryOperator<T> mergeReports) {
+    Promise<T> promise = Promise.promise();
+    AtomicReference<T> accumulated = new AtomicReference<>();
+
+    rowStream
+        .endHandler(
+            v -> {
+              if (accumulated.get() == null) {
+                promise.tryFail(MERGED_REPORT_IS_NULL);
+              } else {
+                promise.tryComplete(accumulated.get());
+              }
+            })
+        .exceptionHandler(promise::tryFail)
+        .handler(
+            row -> {
+              rowStream.pause();
+              vertxContext
+                  .executeBlocking(
+                      () -> {
+                        T next = mapper.apply(row);
+                        T current = accumulated.get();
+                        accumulated.set(current == null ? next : mergeReports.apply(current, next));
+                        return null;
+                      })
+                  .onSuccess(v -> rowStream.resume())
+                  .onFailure(promise::tryFail);
+            });
+
+    return promise.future();
+  }
+}

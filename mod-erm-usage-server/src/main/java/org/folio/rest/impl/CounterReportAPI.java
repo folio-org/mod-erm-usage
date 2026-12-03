@@ -4,8 +4,8 @@ import static io.vertx.core.Future.succeededFuture;
 import static org.folio.rest.persist.PostgresClient.DEFAULT_JSONB_FIELD_NAME;
 import static org.folio.rest.util.Constants.TABLE_NAME_COUNTER_REPORTS;
 import static org.folio.rest.util.ReportExportHelper.createDownloadResponseByReportVersion;
-import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponseByReportVersion;
-import static org.folio.rest.util.ReportExportHelper.createExportResponseByFormat;
+import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
+import static org.folio.rest.util.ReportExportHelper.createExportResponse;
 import static org.folio.rest.util.ReportExportHelper.createGetMultipleReportsCQL;
 import static org.folio.rest.util.ReportUploadErrorCode.MAXIMUM_FILESIZE_EXCEEDED;
 import static org.folio.rest.util.ReportUploadErrorCode.MULTIPLE_FILES_NOT_SUPPORTED;
@@ -14,12 +14,9 @@ import static org.folio.rest.util.ReportUploadErrorCode.UNSUPPORTED_FILE_FORMAT;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Context;
 import io.vertx.core.Handler;
-import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerFileUpload;
 import io.vertx.ext.web.RoutingContext;
-import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowStream;
 import io.vertx.sqlclient.Tuple;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -52,6 +49,7 @@ import org.folio.rest.persist.PgUtil;
 import org.folio.rest.persist.cql.CQLWrapper;
 import org.folio.rest.tools.utils.ValidationHelper;
 import org.folio.rest.util.PgHelper;
+import org.folio.rest.util.ReadOnlyRowStreamQuery;
 import org.folio.rest.util.ReportFileFormat;
 import org.folio.rest.util.ReportUploadErrorCode;
 import org.folio.rest.util.ReportUploadErrorFactory;
@@ -543,25 +541,12 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
       Context vertxContext) {
 
     PgUtil.postgresClient(vertxContext, okapiHeaders)
-        .getById(
-            TABLE_NAME_COUNTER_REPORTS,
-            id,
-            CounterReport.class,
-            ar -> {
-              if (ar.succeeded()) {
-                vertxContext
-                    .executeBlocking(() -> createExportResponseByFormat(ar.result(), format))
-                    .onSuccess(resp -> asyncResultHandler.handle(succeededFuture(resp)))
-                    .onFailure(
-                        t ->
-                            asyncResultHandler.handle(
-                                succeededFuture(
-                                    GetCounterReportsExportByIdResponse.respond500WithTextPlain(
-                                        t.getMessage()))));
-              } else {
-                ValidationHelper.handleError(ar.cause(), asyncResultHandler);
-              }
-            });
+        .getById(TABLE_NAME_COUNTER_REPORTS, id, CounterReport.class)
+        .onSuccess(
+            counterReport ->
+                createExportResponse(vertxContext, counterReport, format)
+                    .onComplete(asyncResultHandler))
+        .onFailure(t -> ValidationHelper.handleError(t, asyncResultHandler));
   }
 
   @Override
@@ -578,33 +563,14 @@ public class CounterReportAPI implements org.folio.rest.jaxrs.resource.CounterRe
           Context vertxContext) {
 
     CQLWrapper cql = createGetMultipleReportsCQL(id, name, aversion, begin, end);
-    Promise<RowStream<Row>> rowStreamPromise = Promise.promise();
-    PgUtil.postgresClient(vertxContext, okapiHeaders)
-        .selectReadStream(
-            "SELECT "
-                + DEFAULT_JSONB_FIELD_NAME
-                + " FROM "
-                + TABLE_NAME_COUNTER_REPORTS
-                + " "
-                + cql,
-            Tuple.tuple(),
-            1,
-            rowStreamPromise::complete)
-        .onFailure(rowStreamPromise::fail);
-
-    rowStreamPromise
-        .future()
-        .compose(
-            rowStream ->
-                createExportMultipleMonthsResponseByReportVersion(
-                    vertxContext, rowStream, name, format, aversion))
-        .transform(
-            ar ->
-                (ar.succeeded())
-                    ? succeededFuture(ar.result())
-                    : succeededFuture(
-                        GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-                            .respond500WithTextPlain(ar.cause().getMessage())))
+    String sql =
+        "SELECT " + DEFAULT_JSONB_FIELD_NAME + " FROM " + TABLE_NAME_COUNTER_REPORTS + " " + cql;
+    createExportMultipleMonthsResponse(
+            vertxContext,
+            name,
+            aversion,
+            format,
+            new ReadOnlyRowStreamQuery(PgUtil.postgresClient(vertxContext, okapiHeaders), sql))
         .onComplete(asyncResultHandler);
   }
 }

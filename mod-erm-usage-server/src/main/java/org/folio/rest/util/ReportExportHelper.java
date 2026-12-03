@@ -1,22 +1,18 @@
 package org.folio.rest.util;
 
-import static io.vertx.core.Future.failedFuture;
 import static io.vertx.core.Future.succeededFuture;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.io.ByteStreams;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
-import io.vertx.core.Promise;
 import io.vertx.core.json.Json;
 import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.StringWriter;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import javax.ws.rs.core.Response;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.resource.CounterReports.GetCounterReportsDownloadByIdResponse;
@@ -26,21 +22,12 @@ import org.folio.rest.persist.Criteria.Criteria;
 import org.folio.rest.persist.Criteria.Criterion;
 import org.folio.rest.persist.cql.CQLWrapper;
 import org.folio.rest.tools.utils.BinaryOutStream;
-import org.niso.schemas.counter.Report;
 import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter41.Counter4Utils;
-import org.olf.erm.usage.counter41.Counter4Utils.ReportMergeException;
-import org.olf.erm.usage.counter50.Counter5Utils;
-import org.olf.erm.usage.counter50.Counter5Utils.Counter5UtilsException;
-import org.olf.erm.usage.counter50.converter.ReportConverter;
-import org.olf.erm.usage.counter51.Counter51Utils;
-import org.olf.erm.usage.counter51.ReportType;
 
 public class ReportExportHelper {
 
   public static final String CREATED_BY_SUFFIX = "via FOLIO eUsage app";
-  public static final List<String> SUPPORTED_VIEWS =
-      List.of("DR_D1", "TR_B1", "TR_B3", "TR_J1", "TR_J3", "TR_J4");
   public static final String UNSUPPORTED_FORMAT_MSG = "Requested format \"%s\" is not supported.";
   public static final String NO_REPORT_DATA = "Entity does not contain report data";
   public static final String NO_CSV_MAPPER_AVAILABLE = "No csv mapper available";
@@ -48,6 +35,20 @@ public class ReportExportHelper {
       "Requested counter version \"%s\" is not supported.";
   private static final List<String> SUPPORTED_FORMATS = List.of("csv", "xlsx");
   private static final String XLSX_ERR_MSG = "An error occured while creating xlsx data: %s";
+  private static final ExportResponses BY_ID =
+      new ExportResponses(
+          GetCounterReportsExportByIdResponse::respond200WithTextCsv,
+          GetCounterReportsExportByIdResponse
+              ::respond200WithApplicationVndOpenxmlformatsOfficedocumentSpreadsheetmlSheet,
+          GetCounterReportsExportByIdResponse::respond500WithTextPlain);
+  private static final ExportResponses BY_PROVIDER =
+      new ExportResponses(
+          GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
+              ::respond200WithTextCsv,
+          GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
+              ::respond200WithApplicationVndOpenxmlformatsOfficedocumentSpreadsheetmlSheet,
+          GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
+              ::respond500WithTextPlain);
 
   private ReportExportHelper() {}
 
@@ -111,39 +112,6 @@ public class ReportExportHelper {
         .orElse(null);
   }
 
-  private static String createCsvFromCounterReport(CounterReport cr) throws IOException {
-    return switch (cr.getRelease()) {
-      case "4" -> counter4ReportToCsv(cr);
-      case "5" -> counter5ReportToCsv(cr);
-      case "5.1" -> counter51ReportToCsv(cr);
-      default -> null;
-    };
-  }
-
-  private static Object internalReportToCOP5Report(CounterReport report) {
-    try {
-      return Counter5Utils.fromJSON(Json.encode(report.getReport()));
-    } catch (Counter5UtilsException e) {
-      throw new CounterReportAPIRuntimeException(e);
-    }
-  }
-
-  private static String counter4ReportToCsv(CounterReport counterReport) {
-    Report report = Counter4Utils.fromJSON(Json.encode(counterReport.getReport()));
-    return report == null ? null : Counter4Utils.toCSV(report);
-  }
-
-  private static String counter5ReportToCsv(CounterReport counterReport) {
-    Object report = ReportExportHelper.internalReportToCOP5Report(counterReport);
-    return report == null ? null : replaceCreated(replaceCreatedBy(Counter5Utils.toCSV(report)));
-  }
-
-  private static String counter51ReportToCsv(CounterReport counterReport) throws IOException {
-    StringWriter stringWriter = new StringWriter();
-    Counter51Utils.writeReportAsCsv(counterReport.getReport(), stringWriter);
-    return replaceCreated(replaceCreatedBy(stringWriter.toString()));
-  }
-
   public static String replaceCreatedBy(String csvReport) {
     if (csvReport == null) return null;
     return csvReport.replaceFirst(
@@ -156,217 +124,145 @@ public class ReportExportHelper {
     return csvReport.replaceFirst("(?m)^Created,.*$", "Created," + ClockProvider.nowFormatted());
   }
 
-  private static Response createExportMultipleMonthsResponseByFormat(
-      String csvString, String format) {
-    if ("xlsx".equals(format)) {
-      try {
-        InputStream in = ExcelUtil.fromCSV(csvString);
-        BinaryOutStream bos = new BinaryOutStream();
-        bos.setData(ByteStreams.toByteArray(in));
-        return GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-            .respond200WithApplicationVndOpenxmlformatsOfficedocumentSpreadsheetmlSheet(bos);
-      } catch (IOException e) {
-        return GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-            .respond500WithTextPlain(String.format(XLSX_ERR_MSG, e.getMessage()));
-      }
-    }
-    return GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-        .respond200WithTextCsv(csvString);
+  /**
+   * Creates the export response for a single stored report: 400 for an unsupported format, 404 if
+   * the report was not found, 422 if it has no report data, 500 for an unknown release or if no CSV
+   * can be written.
+   *
+   * @param counterReport the stored report, {@code null} if it was not found
+   * @return a future holding the response; it never fails
+   */
+  public static Future<Response> createExportResponse(
+      Context vertxContext, CounterReport counterReport, String format) {
+    return vertxContext
+        .executeBlocking(() -> createExportResponseBlocking(counterReport, format))
+        .recover(t -> succeededFuture(BY_ID.serverError().apply(t.getMessage())));
   }
 
-  public static Future<Response> createExportMultipleMonthsResponseByReportVersion(
+  private static Response createExportResponseBlocking(CounterReport counterReport, String format) {
+    if (!SUPPORTED_FORMATS.contains(format)) {
+      return GetCounterReportsExportByIdResponse.respond400WithTextPlain(
+          String.format(UNSUPPORTED_FORMAT_MSG, format));
+    }
+
+    if (counterReport == null) {
+      return GetCounterReportsExportByIdResponse.respond404();
+    }
+
+    if (counterReport.getReport() == null) {
+      return GetCounterReportsExportByIdResponse.respond422WithTextPlain(NO_REPORT_DATA);
+    }
+
+    Optional<ReportExportRelease<?>> release =
+        ReportExportRelease.fromVersion(counterReport.getRelease());
+    if (release.isEmpty()) {
+      return BY_ID.serverError().apply(NO_CSV_MAPPER_AVAILABLE);
+    }
+    return exportById(release.get(), counterReport.getReport(), format);
+  }
+
+  private static <T> Response exportById(
+      ReportExportRelease<T> release, Object reportData, String format) {
+    String csv;
+    try {
+      T report = release.parser().apply(reportData);
+      csv = report == null ? null : writeCsv(release, report);
+    } catch (RuntimeException e) {
+      return BY_ID.serverError().apply(e.getMessage());
+    }
+
+    if (csv == null) {
+      return BY_ID.serverError().apply(NO_CSV_MAPPER_AVAILABLE);
+    }
+    return toResponse(csv, format, BY_ID);
+  }
+
+  /**
+   * Creates the export response for the monthly reports of a provider, merged into one report and
+   * optionally converted into a Standard View.
+   *
+   * <p>The format, the release, and the report name are validated before {@code reportRows} is run,
+   * so an invalid request does not query the database.
+   *
+   * @param reportName a Master Report or a Standard View; COUNTER 4 ignores it
+   * @return a future holding the response; it never fails
+   */
+  public static Future<Response> createExportMultipleMonthsResponse(
       Context vertxContext,
-      RowStream<Row> rowStream,
       String reportName,
+      String version,
       String format,
-      String version) {
+      RowStreamQuery reportRows) {
     if (!SUPPORTED_FORMATS.contains(format)) {
       return succeededFuture(
           GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
               .respond400WithTextPlain(String.format(UNSUPPORTED_FORMAT_MSG, format)));
     }
 
-    if ("4".equals(version)) {
-      return mergeRowStream(vertxContext, rowStream, counter4ReportMerger())
-          .compose(report -> executeCounter4ToCsv(vertxContext, report))
-          .compose(
-              csv -> executeCreateExportMultipleMonthsResponseByFormat(vertxContext, format, csv));
-    } else if ("5".equals(version)) {
-      return mergeRowStream(vertxContext, rowStream, counter5ReportMerger(reportName))
-          .compose(obj -> executeCounter5ToCsv(vertxContext, obj))
-          .compose(str -> vertxContext.executeBlocking(() -> replaceCreated(replaceCreatedBy(str))))
-          .compose(
-              csv -> executeCreateExportMultipleMonthsResponseByFormat(vertxContext, format, csv));
-    } else if ("5.1".equals(version)) {
-      return mergeRowStream(vertxContext, rowStream, counter51ReportMerger(reportName))
-          .compose(obj -> executeCounter51ToCsv(vertxContext, obj))
-          .compose(str -> vertxContext.executeBlocking(() -> replaceCreated(replaceCreatedBy(str))))
-          .compose(
-              csv -> executeCreateExportMultipleMonthsResponseByFormat(vertxContext, format, csv));
-    } else {
-      Promise<Response> promise = Promise.promise();
-      rowStream.handler(row -> {});
-      rowStream.endHandler(
-          v ->
-              promise.complete(
-                  GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
-                      .respond400WithTextPlain(
-                          String.format(UNSUPPORTED_COUNTER_VERSION_MSG, version))));
-      return promise.future();
+    Optional<ReportExportRelease<?>> release = ReportExportRelease.fromVersion(version);
+    if (release.isEmpty()) {
+      return succeededFuture(
+          GetCounterReportsExportProviderReportVersionFromToByIdAndNameAndAversionAndBeginAndEndResponse
+              .respond400WithTextPlain(String.format(UNSUPPORTED_COUNTER_VERSION_MSG, version)));
     }
+    return exportByProvider(release.get(), vertxContext, reportName, format, reportRows);
   }
 
-  /**
-   * Merges the reports of a {@code RowStream<Row>}, where the first column of each {@code Row}
-   * represents a {@link CounterReport}, into a single report. Rows are processed one at a time.
-   */
-  private static <T> Future<T> mergeRowStream(
-      Context vertxContext, RowStream<Row> rowStream, ReportMerger<T> reportMerger) {
-    Promise<T> promise = Promise.promise();
-    AtomicReference<T> mergedReport = new AtomicReference<>();
-
-    rowStream
-        .handler(
-            r -> {
-              rowStream.pause();
-              vertxContext
-                  .executeBlocking(
-                      () -> {
-                        CounterReport counterReport = r.getJsonObject(0).mapTo(CounterReport.class);
-                        mergedReport.set(reportMerger.merge(mergedReport.get(), counterReport));
-                        return null;
-                      })
-                  .onSuccess(h -> rowStream.resume())
-                  .onFailure(t -> rowStream.close().onComplete(v -> promise.fail(t)));
-            })
-        .endHandler(
-            v ->
-                promise.handle(
-                    mergedReport.get() == null
-                        ? failedFuture("Merged report is null")
-                        : succeededFuture(mergedReport.get())))
-        .exceptionHandler(promise::fail);
-
-    return promise.future();
-  }
-
-  private static ReportMerger<Report> counter4ReportMerger() {
-    return (mergedReport, counterReport) -> {
-      Report report = Counter4Utils.fromJSON(Json.encode(counterReport.getReport()));
-      return mergedReport == null ? report : Counter4Utils.merge(mergedReport, report);
-    };
-  }
-
-  @SuppressWarnings("unchecked")
-  private static ReportMerger<Object> counter5ReportMerger(String reportName) {
-    boolean isConvertReport = SUPPORTED_VIEWS.contains(reportName.toUpperCase());
-    return (mergedReport, counterReport) -> {
-      Object report = Counter5Utils.fromJSON(Json.encode(counterReport.getReport()));
-      if (isConvertReport) {
-        report = ReportConverter.create(reportName).convert(report);
-      }
-      return mergedReport == null ? report : Counter5Utils.merge(List.of(mergedReport, report));
-    };
-  }
-
-  private static ReportMerger<ObjectNode> counter51ReportMerger(String reportName) {
-    ReportType reportType = ReportType.valueOf(reportName);
-    return (mergedReport, counterReport) -> {
-      ObjectNode report =
-          Counter51Utils.getDefaultObjectMapper().valueToTree(counterReport.getReport());
-      if (reportType.isStandardView()) {
-        report = Counter51Utils.convertReport(report, reportType);
-      }
-      return mergedReport == null
-          ? report
-          : Counter51Utils.mergeReports(List.of(mergedReport, report));
-    };
-  }
-
-  private static Future<String> executeCounter5ToCsv(Context vertxContext, Object obj) {
-    return vertxContext.executeBlocking(() -> Counter5Utils.toCSV(obj));
-  }
-
-  private static Future<String> executeCounter51ToCsv(Context vertxContext, Object obj) {
-    return vertxContext.executeBlocking(
-        () -> {
-          StringWriter stringWriter = new StringWriter();
-          try {
-            Counter51Utils.writeReportAsCsv(obj, stringWriter);
-            return stringWriter.toString();
-          } catch (IOException e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  private static Future<Response> executeCreateExportMultipleMonthsResponseByFormat(
-      Context vertxContext, String format, String csv) {
-    return vertxContext.executeBlocking(
-        () -> createExportMultipleMonthsResponseByFormat(csv, format));
-  }
-
-  private static Future<String> executeCounter4ToCsv(Context vertxContext, Report report) {
-    return vertxContext.executeBlocking(() -> Counter4Utils.toCSV(report));
-  }
-
-  public static Response createExportResponseByFormat(CounterReport cr, String format) {
-    if (!SUPPORTED_FORMATS.contains(format)) {
-      return GetCounterReportsExportByIdResponse.respond400WithTextPlain(
-          String.format(UNSUPPORTED_FORMAT_MSG, format));
-    }
-
-    if (cr == null) {
-      return GetCounterReportsExportByIdResponse.respond404();
-    }
-
-    if (cr.getReport() == null) {
-      return GetCounterReportsExportByIdResponse.respond422WithTextPlain(NO_REPORT_DATA);
-    }
-
-    String csvString;
+  private static <T> Future<Response> exportByProvider(
+      ReportExportRelease<T> release,
+      Context vertxContext,
+      String reportName,
+      String format,
+      RowStreamQuery reportRows) {
+    UnaryOperator<T> viewConverter;
     try {
-      csvString = createCsvFromCounterReport(cr);
-    } catch (Exception e) {
-      return GetCounterReportsExportByIdResponse.respond500WithTextPlain(e.getMessage());
+      viewConverter = release.viewConverterFor().apply(reportName);
+    } catch (RuntimeException e) {
+      return succeededFuture(BY_PROVIDER.serverError().apply(e.getMessage()));
     }
 
-    return Optional.ofNullable(csvString)
-        .map(
-            s -> {
-              if ("xlsx".equals(format)) {
-                try {
-                  InputStream in = ExcelUtil.fromCSV(s);
-                  BinaryOutStream bos = new BinaryOutStream();
-                  bos.setData(ByteStreams.toByteArray(in));
-                  return GetCounterReportsExportByIdResponse
-                      .respond200WithApplicationVndOpenxmlformatsOfficedocumentSpreadsheetmlSheet(
-                          bos);
-                } catch (IOException e) {
-                  return GetCounterReportsExportByIdResponse.respond500WithTextPlain(
-                      String.format(XLSX_ERR_MSG, e.getMessage()));
-                }
-              }
-              return GetCounterReportsExportByIdResponse.respond200WithTextCsv(s);
-            })
-        .orElse(
-            GetCounterReportsExportByIdResponse.respond500WithTextPlain(NO_CSV_MAPPER_AVAILABLE));
+    return reportRows
+        .consume(
+            rowStream ->
+                RowStreamMerger.merge(
+                    vertxContext,
+                    rowStream,
+                    row ->
+                        viewConverter.apply(
+                            release.parser().apply(toCounterReport(row).getReport())),
+                    release.mergeReports()))
+        .compose(
+            mergedReport ->
+                vertxContext.executeBlocking(
+                    () -> toResponse(writeCsv(release, mergedReport), format, BY_PROVIDER)))
+        .recover(t -> succeededFuture(BY_PROVIDER.serverError().apply(t.getMessage())));
   }
 
-  /**
-   * Merges the report of a {@link CounterReport} into the reports merged so far, which are {@code
-   * null} for the first row.
-   */
-  @FunctionalInterface
-  private interface ReportMerger<T> {
-    T merge(T mergedReport, CounterReport counterReport)
-        throws ReportMergeException, Counter5UtilsException;
+  private static CounterReport toCounterReport(Row row) {
+    return row.getJsonObject(0).mapTo(CounterReport.class);
   }
 
-  private static class CounterReportAPIRuntimeException extends RuntimeException {
+  private static <T> String writeCsv(ReportExportRelease<T> release, T report) {
+    String csv = release.csvWriter().apply(report);
+    return release.overwritesCreatedHeaders() ? replaceCreated(replaceCreatedBy(csv)) : csv;
+  }
 
-    public CounterReportAPIRuntimeException(Throwable cause) {
-      super(cause);
+  private static Response toResponse(String csv, String format, ExportResponses responses) {
+    if (!"xlsx".equals(format)) {
+      return responses.csv().apply(csv);
+    }
+    try {
+      InputStream in = ExcelUtil.fromCSV(csv);
+      BinaryOutStream bos = new BinaryOutStream();
+      bos.setData(ByteStreams.toByteArray(in));
+      return responses.xlsx().apply(bos);
+    } catch (IOException e) {
+      return responses.serverError().apply(String.format(XLSX_ERR_MSG, e.getMessage()));
     }
   }
+
+  private record ExportResponses(
+      Function<Object, Response> csv,
+      Function<Object, Response> xlsx,
+      Function<Object, Response> serverError) {}
 }
