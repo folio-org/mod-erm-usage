@@ -27,7 +27,6 @@ import javax.ws.rs.core.Response;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.olf.erm.usage.counter.common.ExcelUtil;
 import org.olf.erm.usage.counter50.Counter5Utils;
 
 @RunWith(VertxUnitRunner.class)
@@ -157,22 +156,69 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperAnswers200WithNullBody(TestContext context) {
-    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "csv")
-        .onComplete(
-            context.asyncAssertSuccess(
-                response -> {
-                  assertThat(response.getStatus()).isEqualTo(200);
-                  assertThat(response.getEntity()).isNull();
-                }));
+  public void testCounter4ReportWithoutVersionAndTitleFails(TestContext context) {
+    assertFailsInAllFormats(
+            List.of(row("2019-01", new JsonObject())),
+            "JR1",
+            "4",
+            "Report missing report version and/or title")
+        .onComplete(context.asyncAssertSuccess());
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperAnswers500AsXlsx(TestContext context) {
-    String expected = catchThrowable(() -> ExcelUtil.fromCSV(null)).getMessage();
+  public void testCounter4ReportThatCannotBeConvertedFails(TestContext context) {
+    List<Row> rows =
+        Stream.of("d5-d32-R4-JR1-2019-01.json", "d5-d32-R4-JR1-2019-02.json")
+            .map(ReportExportHelperMultipleMonthsTest::counter4RowWithoutReportItems)
+            .toList();
 
-    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "xlsx")
-        .onComplete(context.asyncAssertSuccess(response -> assertServerError(response, expected)));
+    assertFailsInAllFormats(
+            rows,
+            "JR1",
+            "4",
+            "Cannot convert COUNTER 4 report to CSV: no reporting period, the report has no "
+                + "report items with usage")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter5CsvFailureKeepsTheLibraryMessage(TestContext context) {
+    JsonObject report =
+        new JsonObject().put("Report_Header", new JsonObject().put("Report_ID", "TR"));
+
+    assertFailsInAllFormats(
+            List.of(row("2022-01", report)),
+            "TR",
+            "5",
+            "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date "
+                + "missing, or Begin_Date after End_Date")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter51CsvFailureKeepsTheLibraryMessage(TestContext context) {
+    assertFailsInAllFormats(
+            List.of(row("2022-01", INVALID_REPORT)), "TR", "5.1", "Could not find 'reportId'")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  /**
+   * Characterizes a dependency bug: the library throws a {@link NullPointerException} instead of
+   * naming the missing filters. Update the message when the library fixes it.
+   */
+  @Test
+  public void testCounter5ReportWithoutReportFiltersAnswersTheLibraryMessage(TestContext context) {
+    JsonObject report =
+        new JsonObject()
+            .put(
+                "Report_Header", new JsonObject().put("Report_ID", "TR").putNull("Report_Filters"));
+
+    assertFailsInAllFormats(
+            List.of(row("2022-01", report)),
+            "TR",
+            "5",
+            "Cannot invoke \"java.util.List.stream()\" because \"reportFilters\" is null")
+        .onComplete(context.asyncAssertSuccess());
   }
 
   @Test
@@ -249,6 +295,21 @@ public class ReportExportHelperMultipleMonthsTest {
             });
   }
 
+  private Future<?> assertFailsInAllFormats(
+      List<Row> rows, String reportName, String version, String message) {
+    return Future.all(
+        Stream.of("csv", "xlsx")
+            .map(
+                format ->
+                    export(new RowStreamStub(rows), reportName, version, format)
+                        .map(
+                            response -> {
+                              assertServerError(response, message);
+                              return response;
+                            }))
+            .toList());
+  }
+
   private static void assertServerError(Response response, String message) {
     assertThat(response.getStatus()).isEqualTo(500);
     assertThat(response.getEntity()).isEqualTo(message);
@@ -262,9 +323,13 @@ public class ReportExportHelperMultipleMonthsTest {
             row);
   }
 
-  private static RowStreamStub counter4ReportWithoutCsvMapper() {
-    JsonObject jsonb = new JsonObject().put("release", "4").put("report", new JsonObject());
-    return new RowStreamStub(List.of(new JsonbRow(jsonb)));
+  private static Row counter4RowWithoutReportItems(String fileName) {
+    JsonObject jsonb = jsonb(fileName);
+    jsonb
+        .getJsonObject("report")
+        .getJsonArray("customer")
+        .forEach(customer -> ((JsonObject) customer).remove("reportItems"));
+    return new JsonbRow(jsonb);
   }
 
   private static RowStreamStub counter5RowStream() {
@@ -284,6 +349,10 @@ public class ReportExportHelperMultipleMonthsTest {
 
   private static Row row(String fileName) {
     return new JsonbRow(jsonb(fileName));
+  }
+
+  private static Row row(String yearMonth, JsonObject report) {
+    return new JsonbRow(new JsonObject().put("yearMonth", yearMonth).put("report", report));
   }
 
   private static JsonObject jsonb(String fileName) {

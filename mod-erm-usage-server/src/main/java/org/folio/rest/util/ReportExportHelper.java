@@ -165,14 +165,9 @@ public class ReportExportHelper {
       ReportExportRelease<T> release, Object reportData, String format) {
     String csv;
     try {
-      T report = release.parser().apply(reportData);
-      csv = report == null ? null : writeCsv(release, report);
+      csv = writeCsv(release, release.parser().apply(reportData));
     } catch (RuntimeException e) {
       return BY_ID.serverError().apply(e.getMessage());
-    }
-
-    if (csv == null) {
-      return BY_ID.serverError().apply(NO_CSV_MAPPER_AVAILABLE);
     }
     return toResponse(csv, format, BY_ID);
   }

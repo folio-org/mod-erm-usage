@@ -10,7 +10,6 @@ import static org.folio.rest.util.ReportExportHelper.NO_CSV_MAPPER_AVAILABLE;
 import static org.folio.rest.util.ReportExportHelper.NO_REPORT_DATA;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_COUNTER_VERSION_MSG;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_FORMAT_MSG;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.startsWith;
 
@@ -254,8 +253,16 @@ class CounterReportExportIT {
 
   private static Matcher<String> invalidReportDataBody(TestData testData) {
     return switch (testData) {
-      case REPORT_4_JR1 -> equalTo(NO_CSV_MAPPER_AVAILABLE);
-      case REPORT_5_TR -> containsString("com.fasterxml.jackson.databind.JsonNode.get(String)");
+      case REPORT_4_JR1 ->
+          equalTo(
+              "Cannot read COUNTER 4 report: Unrecognized field \"abc\" (class"
+                  + " org.niso.schemas.counter.Report), not marked as ignorable (7 known"
+                  + " properties: \"vendor\", \"id\", \"customer\", \"created\", \"name\","
+                  + " \"version\", \"title\")\n"
+                  + " at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION`"
+                  + " disabled); line: 1, column: 9] (through reference chain: "
+                  + "org.niso.schemas.counter.Report[\"abc\"])");
+      case REPORT_5_TR -> equalTo("Cannot read COUNTER 5 report: Report_Header missing");
       case REPORT_51_TR -> equalTo("Could not find 'reportId'");
     };
   }
@@ -563,6 +570,20 @@ class CounterReportExportIT {
           .body(startsWith("Error merging report"));
     }
     getExportByProviderId(TestData.REPORT_51_TR, CSV).then().statusCode(200);
+  }
+
+  @ParameterizedTest
+  @EnumSource(ExportFormat.class)
+  void testThatExportByProviderIdOfR4ReportWithoutVersionAndTitleFails(ExportFormat exportFormat) {
+    String providerId = UUID.randomUUID().toString();
+    postCounterReport(
+        createCounterReport(
+            UUID.randomUUID().toString(), "4", "JR1", providerId, new Report(), "2020-01"));
+
+    getExportByProviderId(providerId, "JR1", "4", "2020-01", "2020-01", exportFormat.format)
+        .then()
+        .statusCode(500)
+        .body(equalTo("Report missing report version and/or title"));
   }
 
   enum TestData {

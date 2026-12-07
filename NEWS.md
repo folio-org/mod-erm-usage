@@ -18,6 +18,7 @@
 * [MODEUS-217](https://folio-org.atlassian.net/browse/MODEUS-217) Replace `RowStreamHandler` classes with a generic row stream merge in `ReportExportHelper`
 * [MODEUS-228](https://folio-org.atlassian.net/browse/MODEUS-228) Name `TestResources` entries consistently and cover the invalid XLSX report upload in `CounterReportR5UploadIT`
 * [MODEUS-193](https://folio-org.atlassian.net/browse/MODEUS-193) Refactor COUNTER report export endpoints
+* [MODEUS-253](https://folio-org.atlassian.net/browse/MODEUS-253) Upgrade to `erm-usage-counter` 7.0.0: exports of COUNTER 4 and 5 reports that cannot be read or converted to CSV answer the library's reason instead of `No csv mapper available`, an empty CSV, or, for a COUNTER 5 report without `Report_Header`, a `NullPointerException` message
 
 # 5.2.0
 * [MODEUS-204](https://folio-org.atlassian.net/browse/MODEUS-204) Add `status` field to UDP schema

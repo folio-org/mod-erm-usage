@@ -1,15 +1,18 @@
 package org.folio.rest.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import java.util.stream.Stream;
+import org.folio.rest.util.ReportExportRelease.ReportExportException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.niso.schemas.counter.Report;
 
 class ReportExportReleaseTest {
 
@@ -34,8 +37,32 @@ class ReportExportReleaseTest {
   }
 
   @Test
-  void testThatR5ReportOfUnknownTypeParsesToNull() {
+  void testThatR4ReportWithUnknownFieldFailsToParse() {
+    Object reportData = Map.of("abc", "123");
+    assertThatThrownBy(() -> ReportExportRelease.R4.parser().apply(reportData))
+        .isInstanceOf(ReportExportException.class)
+        .hasMessage(
+            "Cannot read COUNTER 4 report: Unrecognized field \"abc\" (class"
+                + " org.niso.schemas.counter.Report), not marked as ignorable (7 known properties:"
+                + " \"vendor\", \"id\", \"customer\", \"created\", \"name\", \"version\","
+                + " \"title\")\n"
+                + " at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled);"
+                + " line: 1, column: 9] (through reference chain: "
+                + "org.niso.schemas.counter.Report[\"abc\"])");
+  }
+
+  @Test
+  void testThatR4ReportWithoutVersionAndTitleFailsToWriteCsv() {
+    assertThatThrownBy(() -> ReportExportRelease.R4.csvWriter().apply(new Report()))
+        .isInstanceOf(ReportExportException.class)
+        .hasMessage("Report missing report version and/or title");
+  }
+
+  @Test
+  void testThatR5ReportOfUnknownTypeFailsToParse() {
     Object reportData = Map.of("Report_Header", Map.of("Report_ID", "XYZ"));
-    assertThat(ReportExportRelease.R5.parser().apply(reportData)).isNull();
+    assertThatThrownBy(() -> ReportExportRelease.R5.parser().apply(reportData))
+        .isInstanceOf(ReportExportException.class)
+        .hasMessage("Error converting report. Unknown report type: XYZ");
   }
 }

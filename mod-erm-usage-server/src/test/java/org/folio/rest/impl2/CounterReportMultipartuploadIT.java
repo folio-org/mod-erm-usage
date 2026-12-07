@@ -63,7 +63,7 @@ import org.niso.schemas.counter.MetricType;
 import org.niso.schemas.counter.Report;
 import org.niso.schemas.sushi.counter.CounterReportResponse;
 import org.olf.erm.usage.counter41.Counter4Utils;
-import org.olf.erm.usage.counter41.Counter4Utils.ReportSplitException;
+import org.olf.erm.usage.counter41.Counter4Utils.ReportParseException;
 import org.olf.erm.usage.counter50.Counter5Utils;
 import org.olf.erm.usage.counter50.Counter5Utils.Counter5UtilsException;
 import org.openapitools.counter50.model.COUNTERDatabaseReport;
@@ -254,7 +254,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testR4OkJR1GOA() {
+  public void testR4OkJR1GOA() throws Exception {
     String savedReportId =
         given()
             .multiPart(FILE_REPORT_JR1GOA)
@@ -280,7 +280,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testR4Ok() {
+  public void testR4Ok() throws Exception {
     String savedReportId =
         given()
             .multiPart(FILE_REPORT_OK)
@@ -306,7 +306,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testR4OkWithEditReason() {
+  public void testR4OkWithEditReason() throws Exception {
     String savedReportId =
         given()
             .formParams(FORM_PARAMS)
@@ -380,7 +380,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testR4NssOk() {
+  public void testR4NssOk() throws Exception {
     String savedReportId =
         given()
             .multiPart(FILE_REPORT_NSS_OK)
@@ -501,7 +501,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testMultipleMonthsC4FromCsv() throws IOException, ReportSplitException {
+  public void testMultipleMonthsC4FromCsv() throws Exception {
     String csvString = Counter4Utils.toCSV(JAXB.unmarshal(FILE_REPORT_MULTI_COP4, Report.class));
     assertThat(csvString).isNotNull();
 
@@ -538,7 +538,7 @@ public class CounterReportMultipartuploadIT {
         reports.getCounterReports().stream()
             .map(CounterReport::getReport)
             .map(Json::encode)
-            .map(Counter4Utils::fromJSON)
+            .map(this::cop4ReportFromJson)
             .toList();
 
     assertThat(actualReports.get(0))
@@ -590,7 +590,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testMultipleMonthsC5FromCsv() throws IOException, Counter5UtilsException {
+  public void testMultipleMonthsC5FromCsv() throws Exception {
     String jsonString =
         Resources.toString(FILE_REPORT_MULTI_COP5.toURI().toURL(), StandardCharsets.UTF_8);
     assertThat(jsonString).isNotNull();
@@ -647,8 +647,7 @@ public class CounterReportMultipartuploadIT {
   }
 
   @Test
-  public void testMultipleMonthsC5FromCsvWithEditReason()
-      throws IOException, Counter5UtilsException {
+  public void testMultipleMonthsC5FromCsvWithEditReason() throws Exception {
     String jsonString =
         Resources.toString(FILE_REPORT_MULTI_COP5.toURI().toURL(), StandardCharsets.UTF_8);
     assertThat(jsonString).isNotNull();
@@ -813,6 +812,14 @@ public class CounterReportMultipartuploadIT {
     } else {
       // casting to other types not implemented
       fail(String.format("Comparing reports of type %s not implemented", first.getClass()));
+    }
+  }
+
+  private Report cop4ReportFromJson(String json) {
+    try {
+      return Counter4Utils.fromJSON(json);
+    } catch (ReportParseException e) {
+      throw new CounterReportUploadException(e);
     }
   }
 
