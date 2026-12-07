@@ -32,6 +32,7 @@
     <aspectj.version>1.9.22.1</aspectj.version> <!-- keep in sync with RMB, ignored by Dependabot -->
     <aspectj-maven-plugin.version>1.14.1</aspectj-maven-plugin.version>
     <log4j.version>2.26.1</log4j.version>
+    <rest-assured.version>7.0.0</rest-assured.version>
     <erm.usage.counter.version>6.1.0-SNAPSHOT</erm.usage.counter.version>
     <spotless.version>3.11.0</spotless.version>
     <google-java-format.version>1.33.0</google-java-format.version>
