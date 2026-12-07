@@ -14,6 +14,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import javax.ws.rs.core.Response;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.folio.rest.jaxrs.model.CounterReport;
 import org.folio.rest.jaxrs.resource.CounterReports.GetCounterReportsDownloadByIdResponse;
 import org.folio.rest.jaxrs.resource.CounterReports.GetCounterReportsExportByIdResponse;
@@ -27,12 +29,15 @@ import org.olf.erm.usage.counter41.Counter4Utils;
 
 public class ReportExportHelper {
 
+  private static final Logger log = LogManager.getLogger();
+
   public static final String CREATED_BY_SUFFIX = "via FOLIO eUsage app";
   public static final String UNSUPPORTED_FORMAT_MSG = "Requested format \"%s\" is not supported.";
   public static final String NO_REPORT_DATA = "Entity does not contain report data";
   public static final String NO_CSV_MAPPER_AVAILABLE = "No csv mapper available";
   public static final String UNSUPPORTED_COUNTER_VERSION_MSG =
       "Requested counter version \"%s\" is not supported.";
+  private static final String UNREADABLE_REPORT_MSG = "Report for month %s cannot be read: %s";
   private static final List<String> SUPPORTED_FORMATS = List.of("csv", "xlsx");
   private static final String XLSX_ERR_MSG = "An error occured while creating xlsx data: %s";
   private static final ExportResponses BY_ID =
@@ -179,6 +184,9 @@ public class ReportExportHelper {
    * <p>The format, the release, and the report name are validated before {@code reportRows} is run,
    * so an invalid request does not query the database.
    *
+   * <p>Answers 400 for an unsupported format or release, and 500 if no export can be created, for
+   * example because a monthly report cannot be read.
+   *
    * @param reportName a Master Report or a Standard View; COUNTER 4 ignores it
    * @return a future holding the response; it never fails
    */
@@ -222,9 +230,7 @@ public class ReportExportHelper {
                 RowStreamMerger.merge(
                     vertxContext,
                     rowStream,
-                    row ->
-                        viewConverter.apply(
-                            release.parser().apply(toCounterReport(row).getReport())),
+                    row -> viewConverter.apply(parseReport(release, toCounterReport(row))),
                     release.mergeReports()))
         .compose(
             mergedReport ->
@@ -235,6 +241,17 @@ public class ReportExportHelper {
 
   private static CounterReport toCounterReport(Row row) {
     return row.getJsonObject(0).mapTo(CounterReport.class);
+  }
+
+  private static <T> T parseReport(ReportExportRelease<T> release, CounterReport counterReport) {
+    try {
+      return release.parser().apply(counterReport.getReport());
+    } catch (RuntimeException e) {
+      String message =
+          String.format(UNREADABLE_REPORT_MSG, counterReport.getYearMonth(), e.getMessage());
+      log.error("{}, report id: {}", message, counterReport.getId(), e);
+      throw new IllegalStateException(message, e);
+    }
   }
 
   private static <T> String writeCsv(ReportExportRelease<T> release, T report) {

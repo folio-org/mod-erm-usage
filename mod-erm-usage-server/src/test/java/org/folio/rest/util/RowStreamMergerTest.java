@@ -73,48 +73,6 @@ class RowStreamMergerTest {
   }
 
   @Test
-  void testThatOnlyNullReportsFail(VertxTestContext testContext) {
-    FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b"), null);
-    merge(rowStream, row -> null)
-        .onComplete(
-            testContext.failing(
-                t ->
-                    testContext.verify(
-                        () -> {
-                          assertThat(t).hasMessage(MERGED_REPORT_IS_NULL);
-                          testContext.completeNow();
-                        })));
-  }
-
-  @Test
-  void testThatReportFollowingNullReportIsTakenAsIs(VertxTestContext testContext) {
-    FakeRowStream rowStream = new FakeRowStream(context, List.of("null", "b", "c"), null);
-    merge(rowStream, row -> "null".equals(row) ? null : row)
-        .onComplete(
-            testContext.succeeding(
-                result ->
-                    testContext.verify(
-                        () -> {
-                          assertThat(result).isEqualTo("bc");
-                          testContext.completeNow();
-                        })));
-  }
-
-  @Test
-  void testThatNullReportIsPassedToMerger(VertxTestContext testContext) {
-    FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "null", "c"), null);
-    merge(rowStream, row -> "null".equals(row) ? null : row)
-        .onComplete(
-            testContext.succeeding(
-                result ->
-                    testContext.verify(
-                        () -> {
-                          assertThat(result).isEqualTo("anullc");
-                          testContext.completeNow();
-                        })));
-  }
-
-  @Test
   void testThatMergeFailureFailsAndStopsReading(VertxTestContext testContext) {
     FakeRowStream rowStream = new FakeRowStream(context, List.of("a", "b", "c"), null);
     IllegalStateException failure = new IllegalStateException("cannot merge");

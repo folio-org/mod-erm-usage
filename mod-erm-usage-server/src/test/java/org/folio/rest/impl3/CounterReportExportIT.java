@@ -14,6 +14,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.startsWith;
 
 import com.google.common.base.CharMatcher;
+import com.google.common.io.Resources;
 import com.google.common.net.HttpHeaders;
 import com.google.common.net.MediaType;
 import io.restassured.response.Response;
@@ -60,6 +61,7 @@ class CounterReportExportIT {
   private static final Report INVALID_REPORT =
       Json.decodeValue("{ \"abc\": \"123\" }", Report.class);
   private static final String EXPECTED_DIR = "/export/expected/";
+  private static final String SAMPLE_DATA_DIR = "sample-data/counter-reports/";
   private static final String R4_RUN_DATE_PLACEHOLDER = "<run date>";
   private static final String MERGED_REPORT_IS_NULL = "Merged report is null";
   private static final String NO_ENUM_CONSTANT_MSG =
@@ -123,6 +125,23 @@ class CounterReportExportIT {
         .withProviderId(providerId)
         .withYearMonth(yearMonth)
         .withReport(report);
+  }
+
+  private static void postR5TrReport(String providerId, String yearMonth, Report report) {
+    postCounterReport(
+        createCounterReport(
+            UUID.randomUUID().toString(), "5", "TR", providerId, report, yearMonth));
+  }
+
+  private static Report readSampleReport(String fileName) {
+    try {
+      String json =
+          Resources.toString(
+              Resources.getResource(SAMPLE_DATA_DIR + fileName), StandardCharsets.UTF_8);
+      return Json.decodeValue(json, CounterReport.class).getReport();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   private static Response getExportByProviderId(TestData testData, ExportFormat exportFormat) {
@@ -570,6 +589,36 @@ class CounterReportExportIT {
           .body(startsWith("Error merging report"));
     }
     getExportByProviderId(TestData.REPORT_51_TR, CSV).then().statusCode(200);
+  }
+
+  /**
+   * An unreadable month must fail the export and release its database connection, see {@link
+   * #testThatFailedExportsByProviderIdReleaseTheirConnection()}. The second of three months is
+   * unreadable.
+   */
+  @Test
+  @Timeout(value = 20, unit = TimeUnit.SECONDS)
+  void testThatExportByProviderIdOfUnreadableMonthFails() {
+    String providerId = UUID.randomUUID().toString();
+    Report unreadable =
+        Json.decodeValue("{ \"Report_Header\": { \"Report_ID\": \"XYZ\" } }", Report.class);
+    postR5TrReport(providerId, "2022-01", readSampleReport("63-d71-R5-TR-2022-01.json"));
+    postR5TrReport(providerId, "2022-02", unreadable);
+    postR5TrReport(providerId, "2022-03", readSampleReport("63-d71-R5-TR-2022-03.json"));
+
+    for (int i = 0; i < 3; i++) {
+      for (ExportFormat exportFormat : ExportFormat.values()) {
+        getExportByProviderId(providerId, "TR", "5", "2022-01", "2022-03", exportFormat.format)
+            .then()
+            .statusCode(500)
+            .contentType(MediaType.PLAIN_TEXT_UTF_8.withoutParameters().toString())
+            .body(
+                equalTo(
+                    "Report for month 2022-02 cannot be read: Error converting report. Unknown "
+                        + "report type: XYZ"));
+      }
+    }
+    getExportByProviderId(TestData.REPORT_5_TR, CSV).then().statusCode(200);
   }
 
   @ParameterizedTest

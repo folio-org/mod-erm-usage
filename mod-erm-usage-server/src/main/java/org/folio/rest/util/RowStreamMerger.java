@@ -16,15 +16,14 @@ final class RowStreamMerger {
   private RowStreamMerger() {}
 
   /**
-   * Maps every row of {@code rowStream} to a report, which may be {@code null}, and merges the
-   * reports in stream order.
+   * Maps every row of {@code rowStream} to a report and merges the reports in stream order. {@code
+   * mapper} must not return {@code null}.
    *
    * <p>The returned future
    *
    * <ul>
    *   <li>completes with the merged report when the stream ends,
-   *   <li>fails with {@value #MERGED_REPORT_IS_NULL} if the stream ends and no row mapped to a
-   *       non-null report,
+   *   <li>fails with {@value #MERGED_REPORT_IS_NULL} if the stream ends without a row,
    *   <li>fails with the first mapping or merge error; the stream stays paused and the remaining
    *       rows are not read, or
    *   <li>fails with the stream error.
