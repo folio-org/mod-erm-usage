@@ -39,7 +39,8 @@ class ReportExportReleaseTest {
   @Test
   void testThatR4ReportWithUnknownFieldFailsToParse() {
     Object reportData = Map.of("abc", "123");
-    assertThatThrownBy(() -> ReportExportRelease.R4.parser().apply(reportData))
+    var parser = ReportExportRelease.R4.parser();
+    assertThatThrownBy(() -> parser.apply(reportData))
         .isInstanceOf(ReportExportException.class)
         .hasMessage(
             "Cannot read COUNTER 4 report: Unrecognized field \"abc\" (class"
@@ -53,7 +54,9 @@ class ReportExportReleaseTest {
 
   @Test
   void testThatR4ReportWithoutVersionAndTitleFailsToWriteCsv() {
-    assertThatThrownBy(() -> ReportExportRelease.R4.csvWriter().apply(new Report()))
+    var csvWriter = ReportExportRelease.R4.csvWriter();
+    Report report = new Report();
+    assertThatThrownBy(() -> csvWriter.apply(report))
         .isInstanceOf(ReportExportException.class)
         .hasMessage("Report missing report version and/or title");
   }
@@ -61,7 +64,8 @@ class ReportExportReleaseTest {
   @Test
   void testThatR5ReportOfUnknownTypeFailsToParse() {
     Object reportData = Map.of("Report_Header", Map.of("Report_ID", "XYZ"));
-    assertThatThrownBy(() -> ReportExportRelease.R5.parser().apply(reportData))
+    var parser = ReportExportRelease.R5.parser();
+    assertThatThrownBy(() -> parser.apply(reportData))
         .isInstanceOf(ReportExportException.class)
         .hasMessage("Error converting report. Unknown report type: XYZ");
   }
