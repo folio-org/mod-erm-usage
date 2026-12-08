@@ -147,10 +147,6 @@ public class ReportExportHelperTest {
     assertFailsInAllFormats("5", report, "Cannot read COUNTER 5 report: Report_Header missing");
   }
 
-  /**
-   * Characterizes a dependency bug: the library throws a {@link NullPointerException} instead of
-   * naming the missing filters. Update the message when the library fixes it.
-   */
   @Test
   public void testThatExportByIdOfR5ReportWithoutReportFiltersAnswersTheLibraryMessage()
       throws Exception {
@@ -159,7 +155,10 @@ public class ReportExportHelperTest {
             "{\"Report_Header\":{\"Report_ID\":\"TR\",\"Report_Filters\":null}}", Report.class);
 
     assertFailsInAllFormats(
-        "5", report, "Cannot invoke \"java.util.List.stream()\" because \"reportFilters\" is null");
+        "5",
+        report,
+        "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date"
+            + " missing, or Begin_Date after End_Date");
   }
 
   @Test

@@ -255,10 +255,6 @@ public class ReportExportHelperMultipleMonthsTest {
         .onComplete(context.asyncAssertSuccess());
   }
 
-  /**
-   * Characterizes a dependency bug: the library throws a {@link NullPointerException} instead of
-   * naming the missing filters. Update the message when the library fixes it.
-   */
   @Test
   public void testCounter5ReportWithoutReportFiltersAnswersTheLibraryMessage(TestContext context) {
     JsonObject report =
@@ -270,7 +266,8 @@ public class ReportExportHelperMultipleMonthsTest {
             List.of(row("2022-01", report)),
             "TR",
             "5",
-            "Cannot invoke \"java.util.List.stream()\" because \"reportFilters\" is null")
+            "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date"
+                + " missing, or Begin_Date after End_Date")
         .onComplete(context.asyncAssertSuccess());
   }
 
