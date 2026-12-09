@@ -2,10 +2,8 @@ package org.folio.rest.util;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.folio.rest.util.ClockProvider.FIXED_CLOCK_STRING;
 import static org.folio.rest.util.ReportExportHelper.CREATED_BY_SUFFIX;
-import static org.folio.rest.util.ReportExportHelper.NO_CSV_MAPPER_AVAILABLE;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_COUNTER_VERSION_MSG;
 import static org.folio.rest.util.ReportExportHelper.UNSUPPORTED_FORMAT_MSG;
 import static org.folio.rest.util.ReportExportHelper.createDownloadResponseByReportVersion;
@@ -30,7 +28,6 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.olf.erm.usage.counter41.Counter4Utils;
-import org.olf.erm.usage.counter50.Counter5Utils;
 
 public class ReportExportHelperTest {
 
@@ -136,33 +133,38 @@ public class ReportExportHelperTest {
   }
 
   @Test
-  public void testThatExportByIdOfR5ReportOfUnknownTypeAnswersNoCsvMapper() throws Exception {
+  public void testThatExportByIdOfR5ReportOfUnknownTypeAnswersTheLibraryMessage() throws Exception {
     Report report =
         new Report().withAdditionalProperty("Report_Header", Map.of("Report_ID", "XYZ"));
 
-    for (String format : List.of("csv", "xlsx")) {
-      assertResponse(exportById("5", report, format), 500, NO_CSV_MAPPER_AVAILABLE, format);
-    }
+    assertFailsInAllFormats("5", report, "Error converting report. Unknown report type: XYZ");
   }
 
   @Test
-  public void testThatR5ReportWithoutHeaderByIdAnswersTheLibraryExceptionMessage()
-      throws Exception {
+  public void testThatExportByIdOfR5ReportWithoutHeaderAnswersTheLibraryMessage() throws Exception {
     Report report = Json.decodeValue("{\"abc\":\"123\"}", Report.class);
-    Throwable expected = catchThrowable(() -> Counter5Utils.fromJSON(Json.encode(report)));
-    assertThat(expected).isNotNull();
 
-    Response response = exportById("5", report, "csv");
-
-    assertThat(response.getStatus()).isEqualTo(500);
-    assertThat(response.getEntity()).isEqualTo(expected.getMessage());
+    assertFailsInAllFormats("5", report, "Cannot read COUNTER 5 report: Report_Header missing");
   }
 
   @Test
-  public void testThatExportByIdOfR4ReportWithoutCsvMapperAnswersNoCsvMapper() throws Exception {
-    for (String format : List.of("csv", "xlsx")) {
-      assertResponse(exportById("4", new Report(), format), 500, NO_CSV_MAPPER_AVAILABLE, format);
-    }
+  public void testThatExportByIdOfR5ReportWithoutReportFiltersAnswersTheLibraryMessage()
+      throws Exception {
+    Report report =
+        Json.decodeValue(
+            "{\"Report_Header\":{\"Report_ID\":\"TR\",\"Report_Filters\":null}}", Report.class);
+
+    assertFailsInAllFormats(
+        "5",
+        report,
+        "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date"
+            + " missing, or Begin_Date after End_Date");
+  }
+
+  @Test
+  public void testThatExportByIdOfR4ReportWithoutVersionAndTitleAnswersTheLibraryMessage()
+      throws Exception {
+    assertFailsInAllFormats("4", new Report(), "Report missing report version and/or title");
   }
 
   private static Response exportById(String release, Report report, String format)
@@ -174,9 +176,13 @@ public class ReportExportHelperTest {
         .get(5, SECONDS);
   }
 
-  private static void assertResponse(Response response, int status, String body, String format) {
-    assertThat(response.getStatus()).as(format).isEqualTo(status);
-    assertThat(response.getEntity()).as(format).isEqualTo(body);
+  private static void assertFailsInAllFormats(String release, Report report, String message)
+      throws Exception {
+    for (String format : List.of("csv", "xlsx")) {
+      Response response = exportById(release, report, format);
+      assertThat(response.getStatus()).as(format).isEqualTo(500);
+      assertThat(response.getEntity()).as(format).isEqualTo(message);
+    }
   }
 
   private static void assertResponse(Future<Response> future, int status, String body) {

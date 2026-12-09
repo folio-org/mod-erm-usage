@@ -2,7 +2,6 @@ package org.folio.rest.util;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.folio.rest.util.ReportExportHelper.createExportMultipleMonthsResponse;
 
 import com.google.common.io.Resources;
@@ -27,14 +26,14 @@ import javax.ws.rs.core.Response;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.olf.erm.usage.counter.common.ExcelUtil;
-import org.olf.erm.usage.counter50.Counter5Utils;
 
 @RunWith(VertxUnitRunner.class)
 public class ReportExportHelperMultipleMonthsTest {
 
   private static final String SAMPLE_DATA = "sample-data/counter-reports/";
   private static final JsonObject INVALID_REPORT = new JsonObject().put("abc", "123");
+  private static final String UNKNOWN_REPORT_TYPE_IN_2022_02 =
+      "Report for month 2022-02 cannot be read: Error converting report. Unknown report type: XYZ";
 
   @Rule public RunTestOnContext rule = new RunTestOnContext();
 
@@ -157,22 +156,119 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperAnswers200WithNullBody(TestContext context) {
-    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "csv")
-        .onComplete(
-            context.asyncAssertSuccess(
-                response -> {
-                  assertThat(response.getStatus()).isEqualTo(200);
-                  assertThat(response.getEntity()).isNull();
-                }));
+  public void testUnreadableCounter4MonthFailsAtEveryPosition(TestContext context) {
+    Row unreadable = row("2019-02", new JsonObject().put("customer", "abc"));
+    List<Row> readable =
+        List.of(row("d5-d32-R4-JR1-2019-01.json"), row("d5-d32-R4-JR1-2019-03.json"));
+
+    assertFailsAtEveryPosition(
+            unreadable,
+            readable,
+            "JR1",
+            "4",
+            "Report for month 2019-02 cannot be read: Cannot read COUNTER 4 report: Cannot"
+                + " deserialize value of type"
+                + " `java.util.ArrayList<org.niso.schemas.counter.Report$Customer>` from String"
+                + " value (token `JsonToken.VALUE_STRING`)\n"
+                + " at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled);"
+                + " line: 1, column: 13] (through reference chain:"
+                + " org.niso.schemas.counter.Report[\"customer\"])")
+        .onComplete(context.asyncAssertSuccess());
   }
 
   @Test
-  public void testCounter4ReportWithoutCsvMapperAnswers500AsXlsx(TestContext context) {
-    String expected = catchThrowable(() -> ExcelUtil.fromCSV(null)).getMessage();
+  public void testUnreadableCounter5MonthFailsAtEveryPosition(TestContext context) {
+    assertFailsAtEveryPosition(
+            unreadableCounter5Month("2022-02"),
+            List.of(row("63-d71-R5-TR-2022-01.json"), row("63-d71-R5-TR-2022-03.json")),
+            "TR",
+            "5",
+            UNKNOWN_REPORT_TYPE_IN_2022_02)
+        .onComplete(context.asyncAssertSuccess());
+  }
 
-    export(counter4ReportWithoutCsvMapper(), "JR1", "4", "xlsx")
-        .onComplete(context.asyncAssertSuccess(response -> assertServerError(response, expected)));
+  @Test
+  public void testUnreadableCounter5MonthFailsAsStandardView(TestContext context) {
+    assertFailsAtEveryPosition(
+            unreadableCounter5Month("2022-02"),
+            List.of(row("63-d71-R5-TR-2022-01.json"), row("63-d71-R5-TR-2022-03.json")),
+            "TR_J1",
+            "5",
+            UNKNOWN_REPORT_TYPE_IN_2022_02)
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testAllUnreadableMonthsNameTheFirstMonthRead(TestContext context) {
+    Row firstRead = unreadableCounter5Month("2022-02");
+    Row secondRead = unreadableCounter5Month("2022-01");
+
+    assertFailsInAllFormats(
+            List.of(firstRead, secondRead), "TR", "5", UNKNOWN_REPORT_TYPE_IN_2022_02)
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter4ReportWithoutVersionAndTitleFails(TestContext context) {
+    assertFailsInAllFormats(
+            List.of(row("2019-01", new JsonObject())),
+            "JR1",
+            "4",
+            "Report missing report version and/or title")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter4ReportThatCannotBeConvertedFails(TestContext context) {
+    List<Row> rows =
+        Stream.of("d5-d32-R4-JR1-2019-01.json", "d5-d32-R4-JR1-2019-02.json")
+            .map(ReportExportHelperMultipleMonthsTest::counter4RowWithoutReportItems)
+            .toList();
+
+    assertFailsInAllFormats(
+            rows,
+            "JR1",
+            "4",
+            "Cannot convert COUNTER 4 report to CSV: no reporting period, the report has no "
+                + "report items with usage")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter5CsvFailureKeepsTheLibraryMessage(TestContext context) {
+    JsonObject report =
+        new JsonObject().put("Report_Header", new JsonObject().put("Report_ID", "TR"));
+
+    assertFailsInAllFormats(
+            List.of(row("2022-01", report)),
+            "TR",
+            "5",
+            "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date "
+                + "missing, or Begin_Date after End_Date")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter51CsvFailureKeepsTheLibraryMessage(TestContext context) {
+    assertFailsInAllFormats(
+            List.of(row("2022-01", INVALID_REPORT)), "TR", "5.1", "Could not find 'reportId'")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testCounter5ReportWithoutReportFiltersAnswersTheLibraryMessage(TestContext context) {
+    JsonObject report =
+        new JsonObject()
+            .put(
+                "Report_Header", new JsonObject().put("Report_ID", "TR").putNull("Report_Filters"));
+
+    assertFailsInAllFormats(
+            List.of(row("2022-01", report)),
+            "TR",
+            "5",
+            "Cannot convert COUNTER 5 report to CSV: no reporting period, Begin_Date or End_Date"
+                + " missing, or Begin_Date after End_Date")
+        .onComplete(context.asyncAssertSuccess());
   }
 
   @Test
@@ -184,12 +280,23 @@ public class ReportExportHelperMultipleMonthsTest {
   }
 
   @Test
-  public void testConversionFailureFailsWithoutReadingRemainingRows(TestContext context) {
+  public void testCounter5MonthWithoutHeaderFails(TestContext context) {
+    assertFailsInAllFormats(
+            List.of(row("63-d71-R5-TR-2022-01.json"), row("2022-03", INVALID_REPORT)),
+            "TR",
+            "5",
+            "Report for month 2022-03 cannot be read: Cannot read COUNTER 5 report: "
+                + "Report_Header missing")
+        .onComplete(context.asyncAssertSuccess());
+  }
+
+  @Test
+  public void testUnreadableMonthFailsWithoutReadingRemainingRows(TestContext context) {
     RowStreamStub rowStream =
         new RowStreamStub(
             List.of(
                 row("63-d71-R5-TR-2022-01.json"),
-                new JsonbRow(new JsonObject().put("report", INVALID_REPORT)),
+                row("2022-03", INVALID_REPORT),
                 row("63-d71-R5-TR-2022-02.json")));
 
     Async stoppedReading = context.async();
@@ -197,9 +304,10 @@ public class ReportExportHelperMultipleMonthsTest {
         .onComplete(
             context.asyncAssertSuccess(
                 response -> {
-                  Throwable expected =
-                      catchThrowable(() -> Counter5Utils.fromJSON(INVALID_REPORT.encode()));
-                  assertServerError(response, expected.getMessage());
+                  assertServerError(
+                      response,
+                      "Report for month 2022-03 cannot be read: Cannot read COUNTER 5 report: "
+                          + "Report_Header missing");
                   // a resume() after the failure would deliver the third row in a queued event
                   Context vertxContext = Vertx.currentContext();
                   vertxContext.runOnContext(
@@ -249,6 +357,33 @@ public class ReportExportHelperMultipleMonthsTest {
             });
   }
 
+  private Future<?> assertFailsAtEveryPosition(
+      Row failing, List<Row> others, String reportName, String version, String message) {
+    List<Row> first = Stream.concat(Stream.of(failing), others.stream()).toList();
+    List<Row> middle = List.of(others.get(0), failing, others.get(1));
+    List<Row> last = Stream.concat(others.stream(), Stream.of(failing)).toList();
+    List<Row> alone = List.of(failing);
+    return Future.all(
+        Stream.of(first, middle, last, alone)
+            .map(rows -> assertFailsInAllFormats(rows, reportName, version, message))
+            .toList());
+  }
+
+  private Future<?> assertFailsInAllFormats(
+      List<Row> rows, String reportName, String version, String message) {
+    return Future.all(
+        Stream.of("csv", "xlsx")
+            .map(
+                format ->
+                    export(new RowStreamStub(rows), reportName, version, format)
+                        .map(
+                            response -> {
+                              assertServerError(response, message);
+                              return response;
+                            }))
+            .toList());
+  }
+
   private static void assertServerError(Response response, String message) {
     assertThat(response.getStatus()).isEqualTo(500);
     assertThat(response.getEntity()).isEqualTo(message);
@@ -262,9 +397,18 @@ public class ReportExportHelperMultipleMonthsTest {
             row);
   }
 
-  private static RowStreamStub counter4ReportWithoutCsvMapper() {
-    JsonObject jsonb = new JsonObject().put("release", "4").put("report", new JsonObject());
-    return new RowStreamStub(List.of(new JsonbRow(jsonb)));
+  private static Row unreadableCounter5Month(String yearMonth) {
+    return row(
+        yearMonth, new JsonObject().put("Report_Header", new JsonObject().put("Report_ID", "XYZ")));
+  }
+
+  private static Row counter4RowWithoutReportItems(String fileName) {
+    JsonObject jsonb = jsonb(fileName);
+    jsonb
+        .getJsonObject("report")
+        .getJsonArray("customer")
+        .forEach(customer -> ((JsonObject) customer).remove("reportItems"));
+    return new JsonbRow(jsonb);
   }
 
   private static RowStreamStub counter5RowStream() {
@@ -284,6 +428,10 @@ public class ReportExportHelperMultipleMonthsTest {
 
   private static Row row(String fileName) {
     return new JsonbRow(jsonb(fileName));
+  }
+
+  private static Row row(String yearMonth, JsonObject report) {
+    return new JsonbRow(new JsonObject().put("yearMonth", yearMonth).put("report", report));
   }
 
   private static JsonObject jsonb(String fileName) {

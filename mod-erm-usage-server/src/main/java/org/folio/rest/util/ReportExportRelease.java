@@ -21,11 +21,15 @@ import org.olf.erm.usage.counter51.ReportType;
  * The release-specific steps of the COUNTER report export, typed by the report type of the release
  * library.
  *
- * @param parser parses the {@code report} field of a {@code CounterReport}; may return {@code null}
+ * @param parser parses the {@code report} field of a {@code CounterReport}; never returns {@code
+ *     null}, throws a {@link RuntimeException} whose message gives the reason, a {@link
+ *     ReportExportException} for a checked exception of the library
  * @param viewConverterFor returns the conversion applied to each report before merging, for the
  *     requested report name; throws {@link IllegalArgumentException} if the release cannot resolve
  *     the name
- * @param csvWriter writes a report as CSV; may return {@code null}
+ * @param csvWriter writes a report as CSV; never returns {@code null}, throws a {@link
+ *     RuntimeException} whose message gives the reason, a {@link ReportExportException} for a
+ *     checked exception of the library
  * @param overwritesCreatedHeaders whether the {@code Created} and {@code Created_By} header lines
  *     of the CSV are overwritten
  */
@@ -43,10 +47,10 @@ record ReportExportRelease<T>(
   static final ReportExportRelease<Report> R4 =
       new ReportExportRelease<>(
           ReportReleaseVersion.R4,
-          reportData -> Counter4Utils.fromJSON(Json.encode(reportData)),
+          reportData -> unchecked(() -> Counter4Utils.fromJSON(Json.encode(reportData))),
           reportName -> UnaryOperator.identity(),
           (accumulated, next) -> unchecked(() -> Counter4Utils.merge(accumulated, next)),
-          Counter4Utils::toCSV,
+          report -> unchecked(() -> Counter4Utils.toCSV(report)),
           false);
 
   static final ReportExportRelease<Object> R5 =
@@ -55,7 +59,7 @@ record ReportExportRelease<T>(
           reportData -> unchecked(() -> Counter5Utils.fromJSON(Json.encode(reportData))),
           ReportExportRelease::r5ViewConverter,
           (accumulated, next) -> unchecked(() -> Counter5Utils.merge(List.of(accumulated, next))),
-          Counter5Utils::toCSV,
+          report -> unchecked(() -> Counter5Utils.toCSV(report)),
           true);
 
   static final ReportExportRelease<ObjectNode> R51 =
