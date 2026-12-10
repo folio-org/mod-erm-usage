@@ -1,8 +1,15 @@
 version: 2
 
+registries:
+  folio-nexus:
+    type: maven-repository
+    url: https://repository.folio.org/repository/maven-folio
+
 updates:
   - package-ecosystem: "maven"
     directory: "/"
+    registries:
+      - folio-nexus
     schedule:
       interval: "weekly"
       day: "sunday"
